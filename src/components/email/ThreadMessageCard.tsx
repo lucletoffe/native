@@ -18,6 +18,7 @@ import { useSenderWarning } from './use-sender-warning';
 import { brandIndicatorDomain } from '../../lib/avatar-bimi';
 import { useOwnDomainAddress } from '../../lib/use-own-domain-address';
 import type { CardReplyActions } from '../../lib/thread-card-actions';
+import { DraftLabel } from './DraftLabel';
 
 interface Props extends MessageContentProps {
   expanded: boolean;
@@ -42,9 +43,11 @@ interface Props extends MessageContentProps {
  * actions - the webmail's thread-conversation-view cards.
  */
 export function ThreadMessageCard({
-  expanded, onToggleExpanded, onReply, bare, replyActions = 'enabled', ...content
+  expanded, onToggleExpanded, onReply, bare, replyActions: givenReplyActions = 'enabled', ...content
 }: Props) {
-  const { email, onToggleStar } = content;
+  const { email, onToggleStar, draft, onEditDraft } = content;
+  // A draft gets no reply row, also one filed in Drafts without `$draft`.
+  const replyActions = draft ? 'hidden' : givenReplyActions;
   const c = useColors();
   const scaledType = useTypography();
   const styles = React.useMemo(() => makeStyles(c, scaledType), [c, scaledType]);
@@ -60,8 +63,15 @@ export function ThreadMessageCard({
   const formatAddress = useOwnDomainAddress();
 
   if (!expanded) {
+    // A collapsed draft opens in the composer, like a row of the Drafts folder.
+    const editDraft = draft && onEditDraft ? () => onEditDraft(email) : undefined;
     return (
-      <Pressable onPress={onToggleExpanded} style={({ pressed }) => [styles.collapsed, pressed && styles.pressed]}>
+      <Pressable
+        onPress={editDraft ?? onToggleExpanded}
+        style={({ pressed }) => [styles.collapsed, draft && styles.draftEdge, draft && styles.draftTint, pressed && styles.pressed]}
+        accessibilityRole={editDraft ? 'button' : undefined}
+        accessibilityHint={editDraft ? t('email_viewer.tooltips.edit_draft', 'Edit draft') : undefined}
+      >
         <SenderAvatar name={from?.name} email={from?.email} size={componentSizes.avatarSm} senderWarning={senderWarning} brandDomain={brandIndicatorDomain(email)} />
         <View style={styles.collapsedInfo}>
           <View style={styles.collapsedTop}>
@@ -69,6 +79,7 @@ export function ThreadMessageCard({
               {from?.name || (from?.email && formatAddress(from.email)) || t('email_viewer.unknown_sender', 'Unknown')}
             </Text>
             {email.hasAttachment && <Paperclip size={12} color={c.textMuted} />}
+            {draft && <DraftLabel />}
             <Text style={styles.collapsedDate}>{formatHeaderDate(date, locale)} {formatHeaderTime(date, timeFormat, locale)}</Text>
           </View>
           <Text style={styles.collapsedPreview} numberOfLines={1}>{singleLine(cleanPreview(email.preview))}</Text>
@@ -87,7 +98,7 @@ export function ThreadMessageCard({
     accessibilityState: { disabled: !replyable },
   };
   return (
-    <View style={bare ? (content.fill ? styles.bareFill : undefined) : styles.expanded}>
+    <View style={bare ? (content.fill ? styles.bareFill : undefined) : [styles.expanded, draft && styles.draftEdge]}>
       {!bare && (
         <Pressable onPress={onToggleExpanded} style={styles.collapseHandle} hitSlop={6} accessibilityLabel={t('threads.collapse', 'Collapse conversation')} />
       )}
@@ -144,6 +155,10 @@ function makeStyles(c: ThemePalette, typography: ScaledTypography = tokenTypogra
       borderBottomColor: c.border,
     },
     pressed: { backgroundColor: c.surfaceHover },
+    // A draft's card: a red edge, and a red tint while collapsed (the open
+    // card's header and body paint over it), in both themes.
+    draftEdge: { borderLeftWidth: 3, borderLeftColor: c.tags.red.dot },
+    draftTint: { backgroundColor: c.tags.red.bg },
     collapsedInfo: { flex: 1, minWidth: 0 },
     collapsedTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
     collapsedName: { ...typography.body, color: c.text, flex: 1 },

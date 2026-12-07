@@ -1,8 +1,11 @@
 // A reply draft only showed in its conversation after a pull-to-refresh. The
 // draft lands in Drafts, so the mailbox list on screen gets no change for it,
 // and the conversation held for the reader still matched the account's Email
-// state as last read. After each save the composer has the conversation read
-// again, which the reader and the list's conversation size pick up.
+// state as last read. After each save, and once the draft is sent, queued or
+// discarded, the composer has the conversation read again, which the reader
+// and the list's conversation size pick up; so does the reader when it
+// discards a draft from its card, or when a draft it lists can no longer be
+// opened.
 
 import { peekDetail, peekRow, refreshThread } from './email-detail-cache';
 import { useEmailStore } from '../stores/email-store';
@@ -15,11 +18,12 @@ export interface DraftThread {
 
 /**
  * The conversation a draft belongs to: the one of the message it answers or
- * forwards, else the one of the draft being edited. Null when neither is held.
+ * forwards, else the one of the draft being edited (as it was opened, else as
+ * held). Null when none is known.
  */
 export function draftThreadOf(ctx: {
   replyTo?: { originalEmailId?: string; jmapAccountId?: string };
-  draft?: { id: string; jmapAccountId?: string };
+  draft?: { id: string; jmapAccountId?: string; threadId?: string };
 }): DraftThread | null {
   const find = (id: string, accountId?: string): DraftThread | null => {
     const threadId = peekDetail(id, accountId)?.threadId ?? peekRow(id, accountId)?.threadId;
@@ -29,6 +33,7 @@ export function draftThreadOf(ctx: {
     const found = find(ctx.replyTo.originalEmailId, ctx.replyTo.jmapAccountId);
     if (found) return found;
   }
+  if (ctx.draft?.threadId) return { threadId: ctx.draft.threadId, accountId: ctx.draft.jmapAccountId };
   if (ctx.draft?.id) return find(ctx.draft.id, ctx.draft.jmapAccountId);
   return null;
 }

@@ -1622,6 +1622,16 @@ export default function ComposeScreen({ route, navigation }: Props) {
     }
   };
 
+  // The conversation behind the composer, read again once the draft leaves
+  // it: sent, queued or discarded. Left as it was, the reader showed a reply
+  // already sent as a draft. (saveDraftOnce reads it after a save with the
+  // same two lines, kept as upstream has them: upstream's
+  // draft-thread-refresh test pins them.)
+  const rereadComposerThread = () => {
+    const thread = draftThreadOf({ replyTo, draft });
+    if (thread) void refreshDraftThread(thread);
+  };
+
   // Save one draft version (create, then destroy the previous one - #849).
   const saveDraftOnce = async (opts: { live: boolean }): Promise<string | null> => {
     const identity = primaryIdentity;
@@ -1837,7 +1847,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
       void (async () => {
         try { await inflightSaveRef.current; } catch { /* ignore */ }
         const id = draftIdRef.current ?? autosaved;
-        destroyEmails([id], draftAccountRef.current).catch((err) => console.warn('[compose] discard failed', err));
+        destroyEmails([id], draftAccountRef.current)
+          .then(rereadComposerThread)
+          .catch((err) => console.warn('[compose] discard failed', err));
       })();
     }
     allowLeaveRef.current = true;
@@ -2772,6 +2784,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
       if (!queuedId) return false;
       draftIdRef.current = null;
       lastSavedRef.current = null;
+      rereadComposerThread();
       toast.info(
         t('outbox.queued_title', 'Saved to the Outbox'),
         { message: t('outbox.queued_body', 'It goes out as soon as you are back online.') },
@@ -2896,6 +2909,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
         // recipients the warning above.
         toast.success(t('notifications.email_sent', 'Email sent successfully'));
       }
+      rereadComposerThread();
       allowLeaveRef.current = true;
       navigation.goBack();
     } catch (e) {

@@ -11,6 +11,7 @@ import { MessageHeader } from './MessageHeader';
 import { AttachmentChips } from './AttachmentChips';
 import { UnsubscribeBanner } from './UnsubscribeBanner';
 import { ReadReceiptBanner } from './ReadReceiptBanner';
+import { DraftBanner } from './DraftBanner';
 import { useBodyOverride } from './use-body-override';
 import { useSecureMessage } from './use-secure-message';
 import { SecureMessageBanner } from './SecureMessageBanner';
@@ -51,6 +52,12 @@ export interface MessageContentProps {
    * the body starts at the full page height instead of growing into it.
    */
   fill?: boolean;
+  /** An unsent draft: marked as one, not dressed as a sent message. */
+  draft?: boolean;
+  /** Reopen the draft in the composer. */
+  onEditDraft?: (email: Email) => void;
+  /** Delete the draft, after a confirm. */
+  onDiscardDraft?: (email: Email) => void;
 }
 
 /**
@@ -62,6 +69,7 @@ export interface MessageContentProps {
 export function MessageContent({
   email, jmapAccountId, identities, currentMailboxRole, active, themeOverride, plainView, onShowFormatted,
   onSwipe, onZoomChange, onToggleStar, onAddressPress, onEmailPatched, compact, deferBody, onBodySettled, fill,
+  draft, onEditDraft, onDiscardDraft,
 }: MessageContentProps) {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
@@ -113,9 +121,16 @@ export function MessageContent({
           onAddressPress={onAddressPress}
           compact={compact}
           jmapAccountId={jmapAccountId}
+          draft={draft}
         />
         {attachmentPosition === 'beside-sender' && chips}
       </View>
+      {draft && !compact && (
+        <DraftBanner
+          onEdit={onEditDraft ? () => onEditDraft(email) : undefined}
+          onDiscard={onDiscardDraft ? () => onDiscardDraft(email) : undefined}
+        />
+      )}
       {attachmentPosition === 'below-header' && <View style={styles.chipsBlock}>{chips}</View>}
 
       {headerInfo.readReceiptRequestedBy && (

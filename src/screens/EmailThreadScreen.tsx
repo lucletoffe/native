@@ -38,7 +38,9 @@ import {
 } from '../stores/settings-store';
 import { usePolicyFeature } from '../stores/policy-store';
 import { bottomQuickActionsFor } from '../lib/swipe-actions';
-import { patchKeywordsForEmails } from '../api/email';
+import { destroyEmails, getFullEmail, patchKeywordsForEmails } from '../api/email';
+import { refreshDraftThread } from '../lib/draft-thread-refresh';
+import { draftContextFromEmail, isDraftMessage } from '../lib/draft-context';
 import {
   loadDetail, loadDetails, loadThread, patchDetail, peekDetail, peekRow, peekThread, subscribeEmailCache,
   EmailNotFoundError, type FlagsHint,
@@ -59,7 +61,7 @@ import { viewerInstance, viewerPages, type ViewerInstance } from '../lib/viewer-
 import { autoAdvanceTarget } from '../lib/auto-advance';
 import { accountScopedId, quickReplyTarget } from '../lib/thread-utils';
 import { scheduledEmailIdsInThread } from '../api/thread-scheduled';
-import type { Email, EmailAddress, Identity } from '../api/types';
+import type { Email, EmailAddress, Identity, Mailbox } from '../api/types';
 import type { RootStackParamList } from '../navigation/types';
 import { MODAL_ORIENTATIONS } from '../lib/modal-orientations';
 import { useSheetInsets } from '../lib/use-layout';
@@ -652,6 +654,50 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
     if (params) navigation.navigate('Compose', params);
   }, [email, navigation, ownerAccountId]);
 
+  // A draft of the conversation reopens in the composer, as from the Drafts
+  // folder (webmail `handleEditDraft`): from the full message, for its body
+  // and attachments as last saved.
+  const openingDraft = React.useRef(false);
+  const editDraft = React.useCallback(async (draft: Email) => {
+    if (openingDraft.current) return;
+    openingDraft.current = true;
+    try {
+      const full = await getFullEmail(draft.id, ownerAccountId);
+      navigation.navigate('Compose', { draft: draftContextFromEmail(full, ownerAccountId) });
+    } catch (err) {
+      toastFailure(t('email_list.open_draft_failed', 'Could not open the draft.'), err);
+      // Sent or deleted elsewhere since the conversation was read: drop its card.
+      void refreshDraftThread({ threadId: draft.threadId, accountId: ownerAccountId });
+    } finally {
+      openingDraft.current = false;
+    }
+  }, [navigation, ownerAccountId, t]);
+
+  // Discard a draft from its card (webmail #1798's draft bar), as the
+  // composer does: after a confirm, for good. A page that was the draft
+  // itself goes; a conversation is read again without it.
+  const discardDraft = (draft: Email) => {
+    Alert.alert(
+      t('email_composer.discard_draft_title', 'Discard draft?'),
+      t('email_composer.discard_draft_message', 'The draft will be deleted.'),
+      [
+        { text: t('email_composer.cancel', 'Cancel'), style: 'cancel' },
+        {
+          text: t('email_composer.discard', 'Discard'),
+          style: 'destructive',
+          onPress: () => {
+            destroyEmails([draft.id], ownerAccountId)
+              .then(() => {
+                if (emails.some((e) => e.id === draft.id)) leaveMessage(draft.id);
+                else void refreshDraftThread({ threadId: draft.threadId, accountId: ownerAccountId });
+              })
+              .catch((err) => toastFailure(t('notifications.error_deleting', 'Failed to delete email'), err));
+          },
+        },
+      ],
+    );
+  };
+
   // Opened to reply (a widget's Reply): the composer follows as soon as the
   // message is here, once. If it never loads, the reader's error says why.
   const replyPending = React.useRef(route.params.action === 'reply');
@@ -894,6 +940,7 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
                   threadSizeHint={!disableThreading ? threadSizeOf(item) : undefined}
                   threading={!disableThreading}
                   jmapAccountId={ownerAccountId}
+                  accountMailboxes={scopedMailboxes}
                   currentMailboxRole={currentMailboxRole}
                   identities={identities}
                   themeOverrides={themeOverrides}
@@ -910,6 +957,8 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
                   onAddressPress={setAddressSheet}
                   onEmailPatched={onEmailPatched}
                   onReply={navigateCompose}
+                  onEditDraft={editDraft}
+                  onDiscardDraft={discardDraft}
                   onSwipe={(dir) => goToIndex(dir === 'next' ? index + 1 : index - 1)}
                   onZoomChange={(z) => setPagerLocked(z.pinching || z.zoomed)}
                 />
@@ -1058,6 +1107,8 @@ interface EmailPaneProps {
   threadSizeHint?: number;
   threading: boolean;
   jmapAccountId?: string;
+  /** The folders of the message's account: a member filed in its Drafts is a draft. */
+  accountMailboxes: Mailbox[];
   currentMailboxRole: string | null;
   identities: Identity[];
   themeOverrides: Record<string, 'light' | 'dark'>;
@@ -1074,6 +1125,10 @@ interface EmailPaneProps {
   onAddressPress: (address: EmailAddress) => void;
   onEmailPatched: (email: Email) => void;
   onReply: (mode: 'reply' | 'replyAll' | 'forward', email: Email, typed?: string) => void;
+  /** Reopen one of the conversation's drafts in the composer. */
+  onEditDraft: (email: Email) => void;
+  /** Delete one of the conversation's drafts, after a confirm. */
+  onDiscardDraft: (email: Email) => void;
   onSwipe: (direction: 'prev' | 'next') => void;
   onZoomChange: (zoom: { pinching: boolean; zoomed: boolean }) => void;
 }
@@ -1087,10 +1142,10 @@ const NO_IDS: ReadonlySet<string> = new Set();
 // members' headers; bodies are only downloaded for the cards that are open.
 function EmailPane({
   id, active, bodyEnabled, onBodySettled, threadIdHint, email, row, threadIds, memberOf, threadSizeHint,
-  threading, jmapAccountId, currentMailboxRole, identities, themeOverrides, plainOverrides, onShowFormatted,
-  ensureDetail, ensureDetails,
+  threading, jmapAccountId, accountMailboxes, currentMailboxRole, identities, themeOverrides, plainOverrides,
+  onShowFormatted, ensureDetail, ensureDetails,
   ensureThread, scheduleMarkRead, styles, bottomBarHeight, kbObstruction, onToggleStar, onAddressPress,
-  onEmailPatched, onReply, onSwipe, onZoomChange,
+  onEmailPatched, onReply, onEditDraft, onDiscardDraft, onSwipe, onZoomChange,
 }: EmailPaneProps) {
   const c = useColors();
   const t = useLocaleStore((s) => s.t);
@@ -1312,6 +1367,9 @@ function EmailPane({
           const open = !asConversation || (expanded?.has(m.id) ?? m.id === id);
           // An open card without its body yet shows its header over placeholder lines.
           const full = peekDetail(m.id, jmapAccountId);
+          // A saved draft must never read as a sent message (it was taken
+          // for one): marked, with no reply row, and it reopens the composer.
+          const draft = isDraftMessage(m, accountMailboxes);
           const card = (
             <ThreadMessageCard
               key={m.id}
@@ -1319,6 +1377,9 @@ function EmailPane({
               fill={!asConversation}
               email={full ?? m}
               expanded={open}
+              draft={draft}
+              onEditDraft={onEditDraft}
+              onDiscardDraft={onDiscardDraft}
               replyActions={cardReplyActions(m, !!full, scheduledIds)}
               deferBody={!full || !bodyEnabled}
               onBodySettled={onBodySettled}

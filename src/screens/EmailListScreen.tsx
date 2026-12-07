@@ -70,6 +70,7 @@ import {
 import { localizeMailboxName } from '../lib/mailbox-label';
 import {
   collapseThreads, groupByThread, expandThreadSelection, getThreadTagIds, threadKeyOf, accountScopedId, rowKeyOf,
+  listThreadingDisabled,
 } from '../lib/thread-utils';
 import { isPermanentDelete, confirmPermanentDelete } from '../lib/delete-confirm';
 import { confirmMailRemoval } from '../lib/mail-removal-confirm';
@@ -80,7 +81,9 @@ import {
   SIZE_PRESETS_MB, sizeFilterBytes, sizePresetOf, sizeChipLabel, filterButtonLabel, keepCustomSize, filterSheetFrame,
 } from '../lib/search-utils';
 import { useKeyboardObstruction } from '../lib/use-keyboard-obstruction';
-import { draftContextFromEmail, isDraftEmail } from '../lib/draft-context';
+import { draftContextFromEmail, isDraftEmail, isOnlyInMailboxes } from '../lib/draft-context';
+import { useDraftThreadIds } from '../lib/use-draft-threads';
+import { DraftLabel } from '../components/email/DraftLabel';
 import { getFullEmail, emptyMailbox as apiEmptyMailbox } from '../api/email';
 import type { RootStackParamList } from '../navigation/types';
 import { usePendingMailSearch } from '../navigation/pending-mail-search';
@@ -157,6 +160,7 @@ const EmailRow = React.memo(function EmailRow({
   disableAvatarImages,
   answered,
   forwarded,
+  draft,
   onPress,
   onLongPress,
   selected,
@@ -177,6 +181,8 @@ const EmailRow = React.memo(function EmailRow({
   disableAvatarImages: boolean;
   answered: boolean;
   forwarded: boolean;
+  /** The row's conversation holds an unsent draft (or the row is one). */
+  draft: boolean;
   onPress: (id: string) => void;
   onLongPress: (id: string) => void;
   selected: boolean;
@@ -325,6 +331,8 @@ const EmailRow = React.memo(function EmailRow({
 
         {/* Row 2: Subject + tag pills */}
         <View style={styles.subjectRow}>
+          {/* Before the subject, as the webmail marks it (#1798). */}
+          {draft && <DraftLabel style={styles.draftLabel} />}
           {/* A search hit shows the server's excerpt with the matched terms marked. */}
           <Text style={[styles.emailSubject, dyn.body, unread && styles.textBold]} numberOfLines={1}>
             {item.searchSnippet?.subject
@@ -568,7 +576,7 @@ export default function EmailListScreen({
   const swipeRightAction = swipeActionShown(useSettingsStore((s) => s.swipeRightAction), archiveEnabled);
   const swipeMode = useSettingsStore((s) => s.swipeMode);
   const showPreview = useSettingsStore((s) => s.showPreview);
-  const disableThreading = useSettingsStore((s) => s.disableThreading);
+  const threadingSetting = useSettingsStore((s) => s.disableThreading);
   const sortAscending = useSettingsStore((s) => s.mailSortAscending);
   const showAvatarsInJunk = useSettingsStore((s) => s.showAvatarsInJunk);
   const deleteAction = useSettingsStore((s) => s.deleteAction);
@@ -580,6 +588,7 @@ export default function EmailListScreen({
     [mailboxes, currentMailboxId],
   );
   const currentRole = currentMailbox?.role ?? null;
+  const disableThreading = listThreadingDisabled(threadingSetting, currentRole);
   // The Sort menu of the header (webmail e3f1ccce7): the order presets of
   // Settings > Layout, one tap away.
   const [sortMenuOpen, setSortMenuOpen] = React.useState(false);
@@ -669,15 +678,48 @@ export default function EmailListScreen({
     return out;
   }, [threadGroups]);
   const rowFlags = React.useMemo(() => {
-    const out = new Map<string, { answered: boolean; forwarded: boolean }>();
+    // A draft thrown away keeps `$draft` in Trash and marks nothing (webmail #1950).
+    const trashIds = new Map<string | undefined, ReadonlySet<string>>();
+    const trashIdsOf = (e: Email) => {
+      const account = accountIdOfRow(e);
+      let ids = trashIds.get(account);
+      if (!ids) {
+        const trash = findTrashMailbox(mailboxesOfAccount(mailboxes, account));
+        ids = new Set(trash ? [trash.originalId ?? trash.id] : []);
+        trashIds.set(account, ids);
+      }
+      return ids;
+    };
+    const out = new Map<string, { answered: boolean; forwarded: boolean; draft: boolean }>();
     for (const [key, list] of threadGroups) {
       out.set(key, {
         answered: list.some((e) => !!e.keywords?.$answered),
         forwarded: list.some((e) => !!e.keywords?.$forwarded),
+        draft: list.some((e) => isDraftEmail(e) && !isOnlyInMailboxes(e.mailboxIds, trashIdsOf(e))),
       });
     }
     return out;
-  }, [threadGroups]);
+  }, [threadGroups, mailboxes]);
+  // A conversation whose draft is filed elsewhere (a reply saved to Drafts
+  // while the Inbox is open) says so on its row too (webmail #1798). The
+  // drafts' threads are read from the open folder's account, whose rows are
+  // bare: rows of a list spanning accounts carry their account stamp and go
+  // by their loaded messages only. With threading off a row is one message,
+  // and the Drafts folder marks none of its rows, all drafts.
+  const draftFolders = React.useMemo(() => {
+    const own = mailboxesOfAccount(mailboxes, currentOwnerAccountId);
+    return { drafts: own.find((m) => m.role === 'drafts'), trash: findTrashMailbox(own) };
+  }, [mailboxes, currentOwnerAccountId]);
+  const listSpansAccounts = spansAccounts({ searchQuery: storeSearchQuery, filters, mailboxes, currentMailboxId });
+  const draftThreadIds = useDraftThreadIds(
+    !disableThreading && !listSpansAccounts, draftFolders, currentOwnerAccountId,
+  );
+  const rowHasDraft = React.useCallback(
+    (item: Email, key: string): boolean => currentRole !== 'drafts' && (
+      !!rowFlags.get(key)?.draft || (!item.jmapAccountId && !!item.threadId && draftThreadIds.has(item.threadId))
+    ),
+    [currentRole, rowFlags, draftThreadIds],
+  );
 
   // Role folders must come from the account the open folder belongs to: a
   // shared (group account) message can only be filed into that account's
@@ -950,6 +992,7 @@ export default function EmailListScreen({
           disableAvatarImages={inJunk && !showAvatarsInJunk}
           answered={flags?.answered ?? false}
           forwarded={flags?.forwarded ?? false}
+          draft={rowHasDraft(item, key)}
           selected={selectedIds.has(rowKeyOf(item))}
           active={activeRowKey === rowKeyOf(item)}
           selectionMode={selectionMode}
@@ -962,7 +1005,7 @@ export default function EmailListScreen({
     },
     [
       selectedIds, activeRowKey, selectionMode, handleRowPress, toggleSelect, swipeLeftAction, swipeRightAction,
-      swipeMode, handleRowSwipe, disableThreading, rowFlags, rowTagIds, threadCountFor,
+      swipeMode, handleRowSwipe, disableThreading, rowFlags, rowHasDraft, rowTagIds, threadCountFor,
       showPreview, showRecipientFor, formatAddress, keywordDefsByAccount, folderKeywordDefs, inJunk, showAvatarsInJunk,
       loadAttachments, openAttachment,
     ],
@@ -2866,6 +2909,7 @@ function makeStyles(c: ThemePalette) {
     alignItems: 'center',
     marginBottom: 2,
   },
+  draftLabel: { marginRight: spacing.xs },
   // Subject: text-sm (14px), font-semibold (unread) / font-normal (read)
   emailSubject: { ...typography.body, color: c.text, flex: 1 },
   // Preview: text-sm, leading-relaxed, line-clamp-2
