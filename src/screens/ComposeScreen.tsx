@@ -1625,7 +1625,8 @@ export default function ComposeScreen({ route, navigation }: Props) {
   // The conversation behind the composer, read again once the draft leaves
   // it: sent, queued or discarded. Left as it was, the reader showed a reply
   // already sent as a draft. (saveDraftOnce reads it after a save with the
-  // same two lines, as upstream has them.)
+  // same two lines, kept as upstream has them: upstream's
+  // draft-thread-refresh test pins them.)
   const rereadComposerThread = () => {
     const thread = draftThreadOf({ replyTo, draft });
     if (thread) void refreshDraftThread(thread);
