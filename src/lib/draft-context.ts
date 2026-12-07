@@ -1,7 +1,7 @@
 // Turn a full JMAP Email (Drafts folder row, cancelled scheduled send, undone
 // delayed send) into the composer's `draft` route param.
 
-import type { Email } from '../api/types';
+import type { Email, Mailbox } from '../api/types';
 import type { ComposeDraftContext } from '../navigation/types';
 import { messagePriorityFromHeaders } from './message-priority';
 
@@ -53,4 +53,20 @@ export function isDraftEmail(
 ): boolean {
   if (mailboxRole === 'drafts') return true;
   return !!email?.keywords?.$draft;
+}
+
+/**
+ * A message the user has not sent, told from the message itself rather than
+ * from the folder the list or conversation was opened from: flagged
+ * `$draft`, or filed in its account's Drafts folder (a client that saved it
+ * without the keyword). `accountMailboxes` are the folders of the message's
+ * account; `mailboxIds` come from the server unprefixed, so they are matched
+ * on each folder's raw id.
+ */
+export function isDraftMessage(
+  email: Pick<Email, 'keywords' | 'mailboxIds'>,
+  accountMailboxes: ReadonlyArray<Pick<Mailbox, 'id' | 'originalId' | 'role'>>,
+): boolean {
+  if (email.keywords?.$draft) return true;
+  return accountMailboxes.some((m) => m.role === 'drafts' && !!email.mailboxIds?.[m.originalId ?? m.id]);
 }

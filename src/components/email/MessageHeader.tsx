@@ -26,6 +26,7 @@ import { findVerificationCode, verificationCodeBodyText } from '../../lib/verifi
 import { VerificationCodeChip } from './VerificationCodeChip';
 import { useOwnDomainAddress } from '../../lib/use-own-domain-address';
 import { brandIndicatorDomain } from '../../lib/avatar-bimi';
+import { DraftLabel } from './DraftLabel';
 
 interface Props {
   email: Email;
@@ -37,6 +38,8 @@ interface Props {
   compact?: boolean;
   /** JMAP account the message lives in (a group's shared tags name its tags). */
   jmapAccountId?: string;
+  /** An unsent draft: its date is when it was last saved. */
+  draft?: boolean;
 }
 
 function addressLabel(a: EmailAddress): string {
@@ -101,7 +104,7 @@ function DetailRow({ label, value, styles, mono }: { label: string; value?: stri
  * "Show details" panel (recipients & routing, authentication, identifiers,
  * mailing list, properties) the webmail viewer shows.
  */
-export function MessageHeader({ email, identities, headerInfo, onToggleStar, onAddressPress, compact, jmapAccountId }: Props) {
+export function MessageHeader({ email, identities, headerInfo, onToggleStar, onAddressPress, compact, jmapAccountId, draft }: Props) {
   const c = useColors();
   const scaledType = useTypography();
   const styles = React.useMemo(() => makeStyles(c, scaledType), [c, scaledType]);
@@ -222,6 +225,7 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
           )}
         </View>
         <View style={styles.meta}>
+          {draft && <DraftLabel />}
           <Text style={styles.date}>{formatHeaderDate(displayDate, locale)}</Text>
           <Text style={styles.time}>
             {formatHeaderTime(displayDate, timeFormat, locale)}

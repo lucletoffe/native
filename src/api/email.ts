@@ -1114,6 +1114,35 @@ export async function getThread(threadId: string, accountIdOverride?: string): P
   return thread;
 }
 
+/**
+ * The threads holding one of the user's drafts (flagged `$draft` or filed in
+ * Drafts), newest drafts first, up to one Email/get worth: a conversation row
+ * says it has an unsent draft even when the draft lives in another folder
+ * than the list's.
+ */
+export async function getDraftThreadIds(
+  draftsMailboxId: string | undefined,
+  accountIdOverride?: string,
+): Promise<Set<string>> {
+  const accountId = accountIdOverride ?? jmapClient.accountId;
+  const flagged = { hasKeyword: '$draft' };
+  const filter = draftsMailboxId
+    ? { operator: 'OR', conditions: [flagged, { inMailbox: draftsMailboxId }] }
+    : flagged;
+  const res = await jmapClient.request([
+    ['Email/query', {
+      accountId, filter, sort: [{ property: 'receivedAt', isAscending: false }], limit: maxInGet(),
+    }, '0'],
+    ['Email/get', {
+      accountId,
+      '#ids': { resultOf: '0', name: 'Email/query', path: '/ids' },
+      properties: ['threadId'],
+    }, '1'],
+  ]);
+  const list = (requireMethodResult(res, '1', 'Email/get').list as Array<Pick<Email, 'threadId'>> | undefined) ?? [];
+  return new Set(list.map((e) => e.threadId).filter((id): id is string => !!id));
+}
+
 /** Thread/get for many ids at once (chunked). Missing threads are skipped. */
 export async function getThreads(threadIds: string[], accountIdOverride?: string): Promise<Thread[]> {
   if (threadIds.length === 0) return [];

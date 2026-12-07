@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+
+// A saved draft is marked as one in its conversation and on its list row,
+// and the Drafts folder lists every draft. No React Native renderer in the
+// test env, so this checks the wiring; the helpers have unit tests in
+// lib/__tests__/drafts-visible.test.ts.
+
+const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, '..', '..', rel), 'utf8');
+
+describe('drafts in a conversation', () => {
+  it('tells each member apart by its own keyword and folders, hides its reply row and reopens it', () => {
+    const src = read('screens/EmailThreadScreen.tsx');
+    expect(src).toMatch(/const draft = isDraftMessage\(m, accountMailboxes\);/);
+    expect(src).toMatch(/draft=\{draft\}\s+onEditDraft=\{onEditDraft\}\s+replyActions=\{draft \? 'hidden' : cardReplyActions\(m, !!full, scheduledIds\)\}/);
+    expect(src).toMatch(/accountMailboxes=\{scopedMailboxes\}/);
+    expect(src).toMatch(/onEditDraft=\{editDraft\}/);
+    expect(src).toMatch(/const full = await getFullEmail\(draft\.id, ownerAccountId\);\s+navigation\.navigate\('Compose', \{ draft: draftContextFromEmail\(full, ownerAccountId\) \}\);/);
+  });
+
+  it('marks a collapsed draft card and opens the composer on a tap', () => {
+    const src = read('components/email/ThreadMessageCard.tsx');
+    expect(src).toMatch(/onPress=\{editDraft \?\? onToggleExpanded\}/);
+    expect(src).toMatch(/\{draft && <DraftLabel \/>\}/);
+    expect(src).toMatch(/draft && styles\.draftEdge, draft && styles\.draftTint/);
+    expect(src).toMatch(/\[styles\.expanded, draft && styles\.draftEdge\]/);
+  });
+
+  it('marks an open draft in its header and offers to edit it', () => {
+    expect(read('components/email/MessageHeader.tsx')).toMatch(/\{draft && <DraftLabel \/>\}\s+<Text style=\{styles\.date\}>/);
+    const content = read('components/email/MessageContent.tsx');
+    expect(content).toMatch(/draft=\{draft\}/);
+    expect(content).toMatch(/\{draft && !compact && <DraftBanner onEdit=\{onEditDraft \? \(\) => onEditDraft\(email\) : undefined\} \/>\}/);
+  });
+
+  it('names the marker through the webmail catalog', () => {
+    expect(read('components/email/DraftLabel.tsx')).toMatch(/t\('email_list\.draft', 'Draft'\)/);
+    const banner = read('components/email/DraftBanner.tsx');
+    expect(banner).toMatch(/t\('email_viewer\.draft_banner', 'This message is a draft'\)/);
+    expect(banner).toMatch(/t\('email_viewer\.tooltips\.edit_draft', 'Edit draft'\)/);
+  });
+});
+
+describe('drafts in the message list', () => {
+  it('marks a row whose conversation holds a draft, outside the Drafts folder', () => {
+    const src = read('screens/EmailListScreen.tsx');
+    expect(src).toMatch(/draft: list\.some\(\(e\) => isDraftEmail\(e\)\)/);
+    expect(src).toMatch(/useDraftThreadIds\(!disableThreading, draftsMailbox, currentOwnerAccountId\)/);
+    expect(src).toMatch(/currentRole !== 'drafts' && \(\s+!!rowFlags\.get\(key\)\?\.draft \|\| \(!item\.jmapAccountId && !!item\.threadId && draftThreadIds\.has\(item\.threadId\)\)/);
+    expect(src).toMatch(/draft=\{rowHasDraft\(item, key\)\}/);
+    expect(src).toMatch(/\{draft && <DraftLabel \/>\}/);
+  });
+
+  it('lists every draft of the Drafts folder on its own row', () => {
+    const list = read('screens/EmailListScreen.tsx');
+    expect(list).toMatch(/const disableThreading = listThreadingDisabled\(threadingSetting, currentRole\);/);
+    // The setting is read only through the Drafts-aware rule.
+    expect(list.match(/s\.disableThreading/g)).toHaveLength(1);
+    // The split view's row positions follow the same rows.
+    expect(read('screens/MailTab.tsx')).toMatch(/collapseThreads\(emails, listThreadingDisabled\(useSettingsStore\.getState\(\)\.disableThreading, role\)\)/);
+  });
+});

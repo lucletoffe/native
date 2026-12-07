@@ -82,6 +82,16 @@ export function rowKeyOf(email: Pick<Email, 'id' | 'jmapAccountId'>): string {
   return accountScopedId(email, email.id);
 }
 
+/**
+ * Whether a list shows every message on its own row: threading is off, or
+ * the list is the Drafts folder. Drafts are separate pieces of work, not a
+ * conversation: two drafts of the same thread both show, and a row opens
+ * that very draft.
+ */
+export function listThreadingDisabled(disableThreading: boolean, listRole: string | null | undefined): boolean {
+  return disableThreading || listRole === 'drafts';
+}
+
 /** Key a message groups under: its thread, or itself when threading is off. */
 export function threadKeyOf(email: Email, disableThreading: boolean): string {
   return accountScopedId(email, disableThreading ? email.id : email.threadId || email.id);

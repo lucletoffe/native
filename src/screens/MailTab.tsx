@@ -13,7 +13,7 @@ import { useSettingsStore } from '../stores/settings-store';
 import { useLocaleStore } from '../stores/locale-store';
 import { mailboxAccountId } from '../lib/mailbox-tree';
 import { prefetchMessage } from '../lib/email-detail-cache';
-import { collapseThreads, rowKeyOf } from '../lib/thread-utils';
+import { collapseThreads, listThreadingDisabled, rowKeyOf } from '../lib/thread-utils';
 import { listPaneWidth, useLayout } from '../lib/use-layout';
 import { useColors } from '../theme/colors';
 import { spacing, typography, type ThemePalette } from '../theme/tokens';
@@ -44,8 +44,11 @@ function threadParamsFor(email: Email): ThreadParams {
   };
 }
 
+// The rows as the list shows them (EmailListScreen's `visibleEmails`).
 function visibleRows(): Email[] {
-  return collapseThreads(useEmailStore.getState().emails, useSettingsStore.getState().disableThreading);
+  const { emails, mailboxes, currentMailboxId } = useEmailStore.getState();
+  const role = mailboxes.find((m) => m.id === currentMailboxId)?.role;
+  return collapseThreads(emails, listThreadingDisabled(useSettingsStore.getState().disableThreading, role));
 }
 
 /**
