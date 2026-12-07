@@ -13,7 +13,7 @@ vi.mock('../../api/jmap-client', () => ({
 import { jmapClient } from '../../api/jmap-client';
 import { getDraftThreadIds } from '../../api/email';
 import type { Email } from '../../api/types';
-import { isDraftMessage } from '../draft-context';
+import { isDraftMessage, isOnlyInMailboxes } from '../draft-context';
 import { collapseThreads, listThreadingDisabled } from '../thread-utils';
 
 const mockRequest = jmapClient.request as ReturnType<typeof vi.fn>;
@@ -56,6 +56,26 @@ describe('isDraftMessage', () => {
   });
 });
 
+describe('isOnlyInMailboxes (webmail #1950)', () => {
+  const trash = new Set(['trash']);
+
+  it('says a draft thrown away into Trash no longer marks its conversation', () => {
+    expect(isOnlyInMailboxes({ trash: true }, trash)).toBe(true);
+  });
+
+  it('keeps a draft that is also, or only, elsewhere', () => {
+    expect(isOnlyInMailboxes({ trash: true, drafts: true }, trash)).toBe(false);
+    expect(isOnlyInMailboxes({ drafts: true }, trash)).toBe(false);
+    expect(isOnlyInMailboxes({ trash: false, drafts: true }, trash)).toBe(false);
+  });
+
+  it('decides nothing without folders on either side', () => {
+    expect(isOnlyInMailboxes({}, trash)).toBe(false);
+    expect(isOnlyInMailboxes(undefined, trash)).toBe(false);
+    expect(isOnlyInMailboxes({ trash: true }, new Set())).toBe(false);
+  });
+});
+
 describe('Drafts folder rows', () => {
   // Two drafts answering the same conversation, and a third on its own.
   const drafts = [
@@ -87,7 +107,7 @@ describe('Drafts folder rows', () => {
 });
 
 describe('getDraftThreadIds', () => {
-  it('reads the threads of the drafts, flagged or filed in Drafts, in one request', async () => {
+  it('reads the threads of the drafts, flagged or filed in Drafts, but not only in Trash, in one request', async () => {
     mockRequest.mockResolvedValueOnce({
       methodResponses: [
         ['Email/query', { ids: ['d2', 'd1', 'd3'] }, '0'],
@@ -95,14 +115,20 @@ describe('getDraftThreadIds', () => {
       ],
     });
 
-    const threads = await getDraftThreadIds('drafts');
+    const threads = await getDraftThreadIds({ draftsMailboxId: 'drafts', trashMailboxId: 'trash' });
 
     expect([...threads].sort()).toEqual(['t-acteys', 't-other']);
     const [[query, queryArgs], [get, getArgs]] = mockRequest.mock.calls[0][0];
     expect(query).toBe('Email/query');
     expect(queryArgs).toMatchObject({
       accountId: 'own',
-      filter: { operator: 'OR', conditions: [{ hasKeyword: '$draft' }, { inMailbox: 'drafts' }] },
+      filter: {
+        operator: 'AND',
+        conditions: [
+          { operator: 'OR', conditions: [{ hasKeyword: '$draft' }, { inMailbox: 'drafts' }] },
+          { inMailboxOtherThan: ['trash'] },
+        ],
+      },
       limit: 500,
     });
     expect(queryArgs.collapseThreads).toBeUndefined();
@@ -114,7 +140,7 @@ describe('getDraftThreadIds', () => {
     });
   });
 
-  it('asks only for the keyword when the account has no Drafts folder, in the account given', async () => {
+  it('asks only for the keyword when the account has no Drafts nor Trash folder, in the account given', async () => {
     mockRequest.mockResolvedValueOnce({
       methodResponses: [
         ['Email/query', { ids: [] }, '0'],
@@ -122,7 +148,7 @@ describe('getDraftThreadIds', () => {
       ],
     });
 
-    expect((await getDraftThreadIds(undefined, 'group')).size).toBe(0);
+    expect((await getDraftThreadIds({}, 'group')).size).toBe(0);
     const [[, queryArgs]] = mockRequest.mock.calls[0][0];
     expect(queryArgs).toMatchObject({ accountId: 'group', filter: { hasKeyword: '$draft' } });
   });
@@ -131,6 +157,6 @@ describe('getDraftThreadIds', () => {
     mockRequest.mockResolvedValueOnce({
       methodResponses: [['error', { type: 'unsupportedFilter' }, '0'], ['error', { type: 'invalidResultReference' }, '1']],
     });
-    await expect(getDraftThreadIds('drafts')).rejects.toThrow();
+    await expect(getDraftThreadIds({ draftsMailboxId: 'drafts' })).rejects.toThrow();
   });
 });

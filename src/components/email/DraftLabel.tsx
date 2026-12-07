@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { PenLine } from '../icons';
 import { spacing, radius, typography, type ThemePalette } from '../../theme/tokens';
 import { useColors } from '../../theme/colors';
@@ -10,12 +10,12 @@ import { useLocaleStore } from '../../stores/locale-store';
  * conversation holds a draft, and on a draft's card and header in the
  * conversation, so a saved draft never reads as a sent message.
  */
-export function DraftLabel() {
+export function DraftLabel({ style }: { style?: StyleProp<ViewStyle> }) {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
   return (
-    <View style={styles.pill} testID="draft-label">
+    <View style={[styles.pill, style]} testID="draft-label">
       <PenLine size={11} color={c.tags.red.text} />
       <Text style={styles.text} numberOfLines={1}>{t('email_list.draft', 'Draft')}</Text>
     </View>

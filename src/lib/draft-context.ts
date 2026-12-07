@@ -70,3 +70,17 @@ export function isDraftMessage(
   if (email.keywords?.$draft) return true;
   return accountMailboxes.some((m) => m.role === 'drafts' && !!email.mailboxIds?.[m.originalId ?? m.id]);
 }
+
+/**
+ * Whether `mailboxIds` names folders and all of them are among `ids`. A
+ * draft thrown away keeps `$draft` in Trash: it no longer marks its
+ * conversation as having a draft (webmail #1950).
+ */
+export function isOnlyInMailboxes(
+  mailboxIds: Record<string, boolean> | null | undefined,
+  ids: ReadonlySet<string>,
+): boolean {
+  if (ids.size === 0 || !mailboxIds) return false;
+  const boxes = Object.keys(mailboxIds).filter((id) => mailboxIds[id]);
+  return boxes.length > 0 && boxes.every((id) => ids.has(id));
+}

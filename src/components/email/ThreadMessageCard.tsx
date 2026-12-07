@@ -43,9 +43,11 @@ interface Props extends MessageContentProps {
  * actions - the webmail's thread-conversation-view cards.
  */
 export function ThreadMessageCard({
-  expanded, onToggleExpanded, onReply, bare, replyActions = 'enabled', ...content
+  expanded, onToggleExpanded, onReply, bare, replyActions: givenReplyActions = 'enabled', ...content
 }: Props) {
   const { email, onToggleStar, draft, onEditDraft } = content;
+  // A draft gets no reply row, also one filed in Drafts without `$draft`.
+  const replyActions = draft ? 'hidden' : givenReplyActions;
   const c = useColors();
   const scaledType = useTypography();
   const styles = React.useMemo(() => makeStyles(c, scaledType), [c, scaledType]);

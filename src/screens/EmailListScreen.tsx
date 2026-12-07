@@ -81,7 +81,7 @@ import {
   SIZE_PRESETS_MB, sizeFilterBytes, sizePresetOf, sizeChipLabel, filterButtonLabel, keepCustomSize, filterSheetFrame,
 } from '../lib/search-utils';
 import { useKeyboardObstruction } from '../lib/use-keyboard-obstruction';
-import { draftContextFromEmail, isDraftEmail } from '../lib/draft-context';
+import { draftContextFromEmail, isDraftEmail, isOnlyInMailboxes } from '../lib/draft-context';
 import { useDraftThreadIds } from '../lib/use-draft-threads';
 import { DraftLabel } from '../components/email/DraftLabel';
 import { getFullEmail, emptyMailbox as apiEmptyMailbox } from '../api/email';
@@ -303,7 +303,6 @@ const EmailRow = React.memo(function EmailRow({
             <Text style={[styles.emailFrom, dyn.bodyMedium, unread && styles.textUnread]} numberOfLines={1}>
               {senderName}
             </Text>
-            {draft && <DraftLabel />}
             {pinned && (
               <Pin size={componentSizes.statusIcon} color={c.primary} fill={c.primary} />
             )}
@@ -332,6 +331,8 @@ const EmailRow = React.memo(function EmailRow({
 
         {/* Row 2: Subject + tag pills */}
         <View style={styles.subjectRow}>
+          {/* Before the subject, as the webmail marks it (#1798). */}
+          {draft && <DraftLabel style={styles.draftLabel} />}
           {/* A search hit shows the server's excerpt with the matched terms marked. */}
           <Text style={[styles.emailSubject, dyn.body, unread && styles.textBold]} numberOfLines={1}>
             {item.searchSnippet?.subject
@@ -677,25 +678,37 @@ export default function EmailListScreen({
     return out;
   }, [threadGroups]);
   const rowFlags = React.useMemo(() => {
+    // A draft thrown away keeps `$draft` in Trash and marks nothing (webmail #1950).
+    const trashIds = new Map<string | undefined, ReadonlySet<string>>();
+    const trashIdsOf = (e: Email) => {
+      const account = accountIdOfRow(e);
+      let ids = trashIds.get(account);
+      if (!ids) {
+        const trash = findTrashMailbox(mailboxesOfAccount(mailboxes, account));
+        ids = new Set(trash ? [trash.originalId ?? trash.id] : []);
+        trashIds.set(account, ids);
+      }
+      return ids;
+    };
     const out = new Map<string, { answered: boolean; forwarded: boolean; draft: boolean }>();
     for (const [key, list] of threadGroups) {
       out.set(key, {
         answered: list.some((e) => !!e.keywords?.$answered),
         forwarded: list.some((e) => !!e.keywords?.$forwarded),
-        draft: list.some((e) => isDraftEmail(e)),
+        draft: list.some((e) => isDraftEmail(e) && !isOnlyInMailboxes(e.mailboxIds, trashIdsOf(e))),
       });
     }
     return out;
-  }, [threadGroups]);
+  }, [threadGroups, mailboxes]);
   // A conversation whose draft is filed elsewhere (a reply saved to Drafts
-  // while the Inbox is open) says so on its row too. Every row of the Drafts
-  // folder is a draft, and with threading off a row is one message, so the
-  // marker then only follows the row itself.
-  const draftsMailbox = React.useMemo(
-    () => mailboxesOfAccount(mailboxes, currentOwnerAccountId).find((m) => m.role === 'drafts'),
-    [mailboxes, currentOwnerAccountId],
-  );
-  const draftThreadIds = useDraftThreadIds(!disableThreading, draftsMailbox, currentOwnerAccountId);
+  // while the Inbox is open) says so on its row too (webmail #1798). Every
+  // row of the Drafts folder is a draft, and with threading off a row is one
+  // message, so the marker then only follows the row itself.
+  const draftFolders = React.useMemo(() => {
+    const own = mailboxesOfAccount(mailboxes, currentOwnerAccountId);
+    return { drafts: own.find((m) => m.role === 'drafts'), trash: findTrashMailbox(own) };
+  }, [mailboxes, currentOwnerAccountId]);
+  const draftThreadIds = useDraftThreadIds(!disableThreading, draftFolders, currentOwnerAccountId);
   // Rows of a list spanning accounts carry their account stamp; the draft
   // threads were read from the open folder's account, whose rows are bare.
   const rowHasDraft = React.useCallback(
@@ -2893,6 +2906,7 @@ function makeStyles(c: ThemePalette) {
     alignItems: 'center',
     marginBottom: 2,
   },
+  draftLabel: { marginRight: spacing.xs },
   // Subject: text-sm (14px), font-semibold (unread) / font-normal (read)
   emailSubject: { ...typography.body, color: c.text, flex: 1 },
   // Preview: text-sm, leading-relaxed, line-clamp-2

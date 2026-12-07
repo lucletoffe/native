@@ -38,7 +38,8 @@ import {
 } from '../stores/settings-store';
 import { usePolicyFeature } from '../stores/policy-store';
 import { bottomQuickActionsFor } from '../lib/swipe-actions';
-import { getFullEmail, patchKeywordsForEmails } from '../api/email';
+import { destroyEmails, getFullEmail, patchKeywordsForEmails } from '../api/email';
+import { refreshDraftThread } from '../lib/draft-thread-refresh';
 import { draftContextFromEmail, isDraftMessage } from '../lib/draft-context';
 import {
   loadDetail, loadDetails, loadThread, patchDetail, peekDetail, peekRow, peekThread, subscribeEmailCache,
@@ -670,6 +671,31 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
     }
   }, [navigation, ownerAccountId, t]);
 
+  // Discard a draft from its card (webmail #1798's draft bar), as the
+  // composer does: after a confirm, for good. A page that was the draft
+  // itself goes; a conversation is read again without it.
+  const discardDraft = (draft: Email) => {
+    Alert.alert(
+      t('email_composer.discard_draft_title', 'Discard draft?'),
+      t('email_composer.discard_draft_message', 'The draft will be deleted.'),
+      [
+        { text: t('email_composer.cancel', 'Cancel'), style: 'cancel' },
+        {
+          text: t('email_composer.discard', 'Discard'),
+          style: 'destructive',
+          onPress: () => {
+            destroyEmails([draft.id], ownerAccountId)
+              .then(() => {
+                if (emails.some((e) => e.id === draft.id)) leaveMessage(draft.id);
+                else void refreshDraftThread({ threadId: draft.threadId, accountId: ownerAccountId });
+              })
+              .catch((err) => toastFailure(t('notifications.error_deleting', 'Failed to delete email'), err));
+          },
+        },
+      ],
+    );
+  };
+
   // Opened to reply (a widget's Reply): the composer follows as soon as the
   // message is here, once. If it never loads, the reader's error says why.
   const replyPending = React.useRef(route.params.action === 'reply');
@@ -930,6 +956,7 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
                   onEmailPatched={onEmailPatched}
                   onReply={navigateCompose}
                   onEditDraft={editDraft}
+                  onDiscardDraft={discardDraft}
                   onSwipe={(dir) => goToIndex(dir === 'next' ? index + 1 : index - 1)}
                   onZoomChange={(z) => setPagerLocked(z.pinching || z.zoomed)}
                 />
@@ -1098,6 +1125,8 @@ interface EmailPaneProps {
   onReply: (mode: 'reply' | 'replyAll' | 'forward', email: Email, typed?: string) => void;
   /** Reopen one of the conversation's drafts in the composer. */
   onEditDraft: (email: Email) => void;
+  /** Delete one of the conversation's drafts, after a confirm. */
+  onDiscardDraft: (email: Email) => void;
   onSwipe: (direction: 'prev' | 'next') => void;
   onZoomChange: (zoom: { pinching: boolean; zoomed: boolean }) => void;
 }
@@ -1114,7 +1143,7 @@ function EmailPane({
   threading, jmapAccountId, accountMailboxes, currentMailboxRole, identities, themeOverrides, plainOverrides,
   onShowFormatted, ensureDetail, ensureDetails,
   ensureThread, scheduleMarkRead, styles, bottomBarHeight, kbObstruction, onToggleStar, onAddressPress,
-  onEmailPatched, onReply, onEditDraft, onSwipe, onZoomChange,
+  onEmailPatched, onReply, onEditDraft, onDiscardDraft, onSwipe, onZoomChange,
 }: EmailPaneProps) {
   const c = useColors();
   const t = useLocaleStore((s) => s.t);
@@ -1348,7 +1377,8 @@ function EmailPane({
               expanded={open}
               draft={draft}
               onEditDraft={onEditDraft}
-              replyActions={draft ? 'hidden' : cardReplyActions(m, !!full, scheduledIds)}
+              onDiscardDraft={onDiscardDraft}
+              replyActions={cardReplyActions(m, !!full, scheduledIds)}
               deferBody={!full || !bodyEnabled}
               onBodySettled={onBodySettled}
               onToggleExpanded={() => toggleCard(m.id)}

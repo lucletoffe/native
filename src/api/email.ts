@@ -1118,17 +1118,21 @@ export async function getThread(threadId: string, accountIdOverride?: string): P
  * The threads holding one of the user's drafts (flagged `$draft` or filed in
  * Drafts), newest drafts first, up to one Email/get worth: a conversation row
  * says it has an unsent draft even when the draft lives in another folder
- * than the list's.
+ * than the list's (webmail #1798). A draft only in Trash was thrown away and
+ * keeps its keyword there: it is left out (webmail #1950).
  */
 export async function getDraftThreadIds(
-  draftsMailboxId: string | undefined,
+  folders: { draftsMailboxId?: string; trashMailboxId?: string },
   accountIdOverride?: string,
 ): Promise<Set<string>> {
   const accountId = accountIdOverride ?? jmapClient.accountId;
   const flagged = { hasKeyword: '$draft' };
-  const filter = draftsMailboxId
-    ? { operator: 'OR', conditions: [flagged, { inMailbox: draftsMailboxId }] }
+  const drafts = folders.draftsMailboxId
+    ? { operator: 'OR', conditions: [flagged, { inMailbox: folders.draftsMailboxId }] }
     : flagged;
+  const filter = folders.trashMailboxId
+    ? { operator: 'AND', conditions: [drafts, { inMailboxOtherThan: [folders.trashMailboxId] }] }
+    : drafts;
   const res = await jmapClient.request([
     ['Email/query', {
       accountId, filter, sort: [{ property: 'receivedAt', isAscending: false }], limit: maxInGet(),

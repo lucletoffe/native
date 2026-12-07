@@ -56,6 +56,8 @@ export interface MessageContentProps {
   draft?: boolean;
   /** Reopen the draft in the composer. */
   onEditDraft?: (email: Email) => void;
+  /** Delete the draft, after a confirm. */
+  onDiscardDraft?: (email: Email) => void;
 }
 
 /**
@@ -67,7 +69,7 @@ export interface MessageContentProps {
 export function MessageContent({
   email, jmapAccountId, identities, currentMailboxRole, active, themeOverride, plainView, onShowFormatted,
   onSwipe, onZoomChange, onToggleStar, onAddressPress, onEmailPatched, compact, deferBody, onBodySettled, fill,
-  draft, onEditDraft,
+  draft, onEditDraft, onDiscardDraft,
 }: MessageContentProps) {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
@@ -123,7 +125,12 @@ export function MessageContent({
         />
         {attachmentPosition === 'beside-sender' && chips}
       </View>
-      {draft && !compact && <DraftBanner onEdit={onEditDraft ? () => onEditDraft(email) : undefined} />}
+      {draft && !compact && (
+        <DraftBanner
+          onEdit={onEditDraft ? () => onEditDraft(email) : undefined}
+          onDiscard={onDiscardDraft ? () => onDiscardDraft(email) : undefined}
+        />
+      )}
       {attachmentPosition === 'below-header' && <View style={styles.chipsBlock}>{chips}</View>}
 
       {headerInfo.readReceiptRequestedBy && (
