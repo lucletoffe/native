@@ -701,16 +701,19 @@ export default function EmailListScreen({
     return out;
   }, [threadGroups, mailboxes]);
   // A conversation whose draft is filed elsewhere (a reply saved to Drafts
-  // while the Inbox is open) says so on its row too (webmail #1798). Every
-  // row of the Drafts folder is a draft, and with threading off a row is one
-  // message, so the marker then only follows the row itself.
+  // while the Inbox is open) says so on its row too (webmail #1798). The
+  // drafts' threads are read from the open folder's account, whose rows are
+  // bare: rows of a list spanning accounts carry their account stamp and go
+  // by their loaded messages only. With threading off a row is one message,
+  // and the Drafts folder marks none of its rows, all drafts.
   const draftFolders = React.useMemo(() => {
     const own = mailboxesOfAccount(mailboxes, currentOwnerAccountId);
     return { drafts: own.find((m) => m.role === 'drafts'), trash: findTrashMailbox(own) };
   }, [mailboxes, currentOwnerAccountId]);
-  const draftThreadIds = useDraftThreadIds(!disableThreading, draftFolders, currentOwnerAccountId);
-  // Rows of a list spanning accounts carry their account stamp; the draft
-  // threads were read from the open folder's account, whose rows are bare.
+  const listSpansAccounts = spansAccounts({ searchQuery: storeSearchQuery, filters, mailboxes, currentMailboxId });
+  const draftThreadIds = useDraftThreadIds(
+    !disableThreading && !listSpansAccounts, draftFolders, currentOwnerAccountId,
+  );
   const rowHasDraft = React.useCallback(
     (item: Email, key: string): boolean => currentRole !== 'drafts' && (
       !!rowFlags.get(key)?.draft || (!item.jmapAccountId && !!item.threadId && draftThreadIds.has(item.threadId))

@@ -50,6 +50,8 @@ export interface ComposeDraftContext {
   references?: string[] | null;
   /** Read back from the draft's X-Priority / Importance headers (webmail #970). */
   priority?: MessagePriority;
+  /** The draft's conversation: read again once it is saved, sent or discarded. */
+  threadId?: string;
 }
 
 export type RootStackParamList = {

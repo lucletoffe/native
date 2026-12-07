@@ -52,7 +52,7 @@ describe('drafts in the message list', () => {
     const src = read('screens/EmailListScreen.tsx');
     expect(src).toMatch(/draft: list\.some\(\(e\) => isDraftEmail\(e\) && !isOnlyInMailboxes\(e\.mailboxIds, trashIdsOf\(e\)\)\)/);
     expect(src).toMatch(/return \{ drafts: own\.find\(\(m\) => m\.role === 'drafts'\), trash: findTrashMailbox\(own\) \};/);
-    expect(src).toMatch(/useDraftThreadIds\(!disableThreading, draftFolders, currentOwnerAccountId\)/);
+    expect(src).toMatch(/useDraftThreadIds\(\s+!disableThreading && !listSpansAccounts, draftFolders, currentOwnerAccountId,\s+\)/);
     expect(src).toMatch(/currentRole !== 'drafts' && \(\s+!!rowFlags\.get\(key\)\?\.draft \|\| \(!item\.jmapAccountId && !!item\.threadId && draftThreadIds\.has\(item\.threadId\)\)/);
     expect(src).toMatch(/draft=\{rowHasDraft\(item, key\)\}/);
     // Before the subject, as the webmail marks it.
@@ -66,5 +66,17 @@ describe('drafts in the message list', () => {
     expect(list.match(/s\.disableThreading/g)).toHaveLength(1);
     // The split view's row positions follow the same rows.
     expect(read('screens/MailTab.tsx')).toMatch(/collapseThreads\(emails, listThreadingDisabled\(useSettingsStore\.getState\(\)\.disableThreading, role\)\)/);
+  });
+});
+
+describe('the conversation behind the composer', () => {
+  // A reply sent, queued or discarded from the composer left its draft card,
+  // now marked "Draft", in the conversation on screen.
+  it('is read again once the draft is sent, queued or discarded', () => {
+    const src = read('screens/ComposeScreen.tsx');
+    expect(src).toMatch(/const refreshDraftsThread = \(\) => \{\s+const thread = draftThreadOf\(\{ replyTo, draft \}\);\s+if \(thread\) void refreshDraftThread\(thread\);/);
+    expect(src).toMatch(/destroyEmails\(\[id\], draftAccountRef\.current\)\s+\.then\(refreshDraftsThread\)/);
+    expect(src).toMatch(/if \(!queuedId\) return false;\s+draftIdRef\.current = null;\s+lastSavedRef\.current = null;\s+refreshDraftsThread\(\);/);
+    expect(src).toMatch(/toast\.success\(t\('notifications\.email_sent', 'Email sent successfully'\)\);\s+\}\s+refreshDraftsThread\(\);\s+allowLeaveRef\.current = true;\s+navigation\.goBack\(\);/);
   });
 });

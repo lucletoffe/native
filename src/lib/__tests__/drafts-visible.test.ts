@@ -13,7 +13,8 @@ vi.mock('../../api/jmap-client', () => ({
 import { jmapClient } from '../../api/jmap-client';
 import { getDraftThreadIds } from '../../api/email';
 import type { Email } from '../../api/types';
-import { isDraftMessage, isOnlyInMailboxes } from '../draft-context';
+import { draftContextFromEmail, isDraftMessage, isOnlyInMailboxes } from '../draft-context';
+import { draftThreadOf } from '../draft-thread-refresh';
 import { collapseThreads, listThreadingDisabled } from '../thread-utils';
 
 const mockRequest = jmapClient.request as ReturnType<typeof vi.fn>;
@@ -158,5 +159,18 @@ describe('getDraftThreadIds', () => {
       methodResponses: [['error', { type: 'unsupportedFilter' }, '0'], ['error', { type: 'invalidResultReference' }, '1']],
     });
     await expect(getDraftThreadIds({ draftsMailboxId: 'drafts' })).rejects.toThrow();
+  });
+});
+
+describe('a draft reopened from its conversation', () => {
+  it('carries its conversation into the composer', () => {
+    const ctx = draftContextFromEmail(message('d1', 't-acteys', '2026-12-07T11:02:00Z', { keywords: { $draft: true } }), 'group');
+    expect(ctx.threadId).toBe('t-acteys');
+  });
+
+  it('names that conversation for the composer to read again, without the message cached', () => {
+    expect(draftThreadOf({ draft: { id: 'd1', jmapAccountId: 'group', threadId: 't-acteys' } }))
+      .toEqual({ threadId: 't-acteys', accountId: 'group' });
+    expect(draftThreadOf({ draft: { id: 'not-cached' } })).toBeNull();
   });
 });

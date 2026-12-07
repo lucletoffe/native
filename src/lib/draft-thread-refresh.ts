@@ -15,11 +15,12 @@ export interface DraftThread {
 
 /**
  * The conversation a draft belongs to: the one of the message it answers or
- * forwards, else the one of the draft being edited. Null when neither is held.
+ * forwards, else the one of the draft being edited (as it was opened, else as
+ * held). Null when none is known.
  */
 export function draftThreadOf(ctx: {
   replyTo?: { originalEmailId?: string; jmapAccountId?: string };
-  draft?: { id: string; jmapAccountId?: string };
+  draft?: { id: string; jmapAccountId?: string; threadId?: string };
 }): DraftThread | null {
   const find = (id: string, accountId?: string): DraftThread | null => {
     const threadId = peekDetail(id, accountId)?.threadId ?? peekRow(id, accountId)?.threadId;
@@ -29,6 +30,7 @@ export function draftThreadOf(ctx: {
     const found = find(ctx.replyTo.originalEmailId, ctx.replyTo.jmapAccountId);
     if (found) return found;
   }
+  if (ctx.draft?.threadId) return { threadId: ctx.draft.threadId, accountId: ctx.draft.jmapAccountId };
   if (ctx.draft?.id) return find(ctx.draft.id, ctx.draft.jmapAccountId);
   return null;
 }
