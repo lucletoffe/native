@@ -1623,9 +1623,10 @@ export default function ComposeScreen({ route, navigation }: Props) {
   };
 
   // The conversation behind the composer, read again once the draft leaves
-  // it: sent, queued or discarded (a save reads it again in saveDraftOnce).
-  // Left as it was, the reader showed a reply already sent as a draft.
-  const refreshDraftsThread = () => {
+  // it: sent, queued or discarded. Left as it was, the reader showed a reply
+  // already sent as a draft. (saveDraftOnce reads it after a save with the
+  // same two lines, as upstream has them.)
+  const rereadComposerThread = () => {
     const thread = draftThreadOf({ replyTo, draft });
     if (thread) void refreshDraftThread(thread);
   };
@@ -1846,7 +1847,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
         try { await inflightSaveRef.current; } catch { /* ignore */ }
         const id = draftIdRef.current ?? autosaved;
         destroyEmails([id], draftAccountRef.current)
-          .then(refreshDraftsThread)
+          .then(rereadComposerThread)
           .catch((err) => console.warn('[compose] discard failed', err));
       })();
     }
@@ -2782,7 +2783,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
       if (!queuedId) return false;
       draftIdRef.current = null;
       lastSavedRef.current = null;
-      refreshDraftsThread();
+      rereadComposerThread();
       toast.info(
         t('outbox.queued_title', 'Saved to the Outbox'),
         { message: t('outbox.queued_body', 'It goes out as soon as you are back online.') },
@@ -2907,7 +2908,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
         // recipients the warning above.
         toast.success(t('notifications.email_sent', 'Email sent successfully'));
       }
-      refreshDraftsThread();
+      rereadComposerThread();
       allowLeaveRef.current = true;
       navigation.goBack();
     } catch (e) {

@@ -19,6 +19,7 @@ describe('drafts in a conversation', () => {
     expect(src).toMatch(/onDiscardDraft=\{discardDraft\}/);
     expect(src).toMatch(/destroyEmails\(\[draft\.id\], ownerAccountId\)/);
     expect(src).toMatch(/if \(emails\.some\(\(e\) => e\.id === draft\.id\)\) leaveMessage\(draft\.id\);\s+else void refreshDraftThread\(\{ threadId: draft\.threadId, accountId: ownerAccountId \}\);/);
+    expect(src).toMatch(/toastFailure\(t\('email_list\.open_draft_failed', 'Could not open the draft\.'\), err\);\s+\/\/[^\n]*\n\s+void refreshDraftThread\(\{ threadId: draft\.threadId, accountId: ownerAccountId \}\);/);
     expect(src).toMatch(/const full = await getFullEmail\(draft\.id, ownerAccountId\);\s+navigation\.navigate\('Compose', \{ draft: draftContextFromEmail\(full, ownerAccountId\) \}\);/);
   });
 
@@ -74,9 +75,9 @@ describe('the conversation behind the composer', () => {
   // now marked "Draft", in the conversation on screen.
   it('is read again once the draft is sent, queued or discarded', () => {
     const src = read('screens/ComposeScreen.tsx');
-    expect(src).toMatch(/const refreshDraftsThread = \(\) => \{\s+const thread = draftThreadOf\(\{ replyTo, draft \}\);\s+if \(thread\) void refreshDraftThread\(thread\);/);
-    expect(src).toMatch(/destroyEmails\(\[id\], draftAccountRef\.current\)\s+\.then\(refreshDraftsThread\)/);
-    expect(src).toMatch(/if \(!queuedId\) return false;\s+draftIdRef\.current = null;\s+lastSavedRef\.current = null;\s+refreshDraftsThread\(\);/);
-    expect(src).toMatch(/toast\.success\(t\('notifications\.email_sent', 'Email sent successfully'\)\);\s+\}\s+refreshDraftsThread\(\);\s+allowLeaveRef\.current = true;\s+navigation\.goBack\(\);/);
+    expect(src).toMatch(/const rereadComposerThread = \(\) => \{\s+const thread = draftThreadOf\(\{ replyTo, draft \}\);\s+if \(thread\) void refreshDraftThread\(thread\);/);
+    expect(src).toMatch(/destroyEmails\(\[id\], draftAccountRef\.current\)\s+\.then\(rereadComposerThread\)/);
+    expect(src).toMatch(/if \(!queuedId\) return false;\s+draftIdRef\.current = null;\s+lastSavedRef\.current = null;\s+rereadComposerThread\(\);/);
+    expect(src).toMatch(/toast\.success\(t\('notifications\.email_sent', 'Email sent successfully'\)\);\s+\}\s+rereadComposerThread\(\);\s+allowLeaveRef\.current = true;\s+navigation\.goBack\(\);/);
   });
 });

@@ -666,6 +666,8 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
       navigation.navigate('Compose', { draft: draftContextFromEmail(full, ownerAccountId) });
     } catch (err) {
       toastFailure(t('email_list.open_draft_failed', 'Could not open the draft.'), err);
+      // Sent or deleted elsewhere since the conversation was read: drop its card.
+      void refreshDraftThread({ threadId: draft.threadId, accountId: ownerAccountId });
     } finally {
       openingDraft.current = false;
     }

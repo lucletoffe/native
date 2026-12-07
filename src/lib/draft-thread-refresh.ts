@@ -1,8 +1,10 @@
 // A reply draft only showed in its conversation after a pull-to-refresh. The
 // draft lands in Drafts, so the mailbox list on screen gets no change for it,
 // and the conversation held for the reader still matched the account's Email
-// state as last read. After each save the composer has the conversation read
-// again, which the reader and the list's conversation size pick up.
+// state as last read. After each save, and once the draft is sent, queued or
+// discarded, the composer has the conversation read again, which the reader
+// and the list's conversation size pick up; so does the reader when a draft
+// it lists can no longer be opened.
 
 import { peekDetail, peekRow, refreshThread } from './email-detail-cache';
 import { useEmailStore } from '../stores/email-store';
