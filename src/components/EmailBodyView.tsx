@@ -645,7 +645,7 @@ export default function EmailBodyView({
   // at its pixels.
   // Outlook's Wingdings letters ("J" for a smiley) become the symbols they
   // stand for (lib/wingdings), first, so every later pass sees the symbols.
-  const wingdings = prepared.isHtml && mentionsWingdings(prepared.html);
+  const wingdings = React.useMemo(() => prepared.isHtml && mentionsWingdings(prepared.html), [prepared.isHtml, prepared.html]);
   const injectedJs = React.useMemo(
     () =>
       (wingdings ? buildWingdingsScript() : '')

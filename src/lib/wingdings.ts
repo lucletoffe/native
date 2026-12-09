@@ -87,7 +87,7 @@ export const CP1252_BYTES: Readonly<Record<string, number>> = {
 // The pass itself, as page source: it runs in the WebView (Hermes has no
 // eval, and a function's source isn't kept in a release bundle, so it can't
 // be a TypeScript function serialised at run time). Tests evaluate the same
-// text against a fake DOM (wingdingsCoreForTests). ES5 plus for..of on
+// text against a fake DOM (wingdingsPageSource). ES5 plus for..of on
 // strings, like the other injected passes.
 //   T: WINGDINGS, CP: CP1252_BYTES.
 const CORE_SOURCE = `
@@ -114,7 +114,7 @@ function firstFamily(v) {
 // The family list of a 'font' shorthand: what follows the size
 // ("7.0pt \\"Times New Roman\\"", "bold 12px/1.2 Wingdings").
 function shorthandFamily(v) {
-  var m = String(v).match(/(?:^|\\s)[\\d.]+[a-z%]*(?:\\/\\S+)?\\s+(\\S[\\s\\S]*)$/i);
+  var m = String(v).match(/(?:^|\\s)[\\d.]+(?:px|pt|pc|em|rem|ex|ch|%|in|cm|mm|q|vw|vh|vmin|vmax)(?:\\/\\S+)?\\s+(\\S[\\s\\S]*)$/i);
   return m ? m[1] : null;
 }
 // true: the element's own font is Wingdings; false: another font; null: it
@@ -131,7 +131,7 @@ function fontOf(style, face) {
     if (at < 0) continue;
     var prop = parts[i].slice(0, at).trim().toLowerCase();
     var val = parts[i].slice(at + 1);
-    if (prop === 'font-family') r = firstFamily(val) === 'wingdings';
+    if (prop === 'font-family') { var fam = firstFamily(val); r = /^(inherit|initial|unset|revert)$/.test(fam) ? null : fam === 'wingdings'; }
     else if (prop === 'font') { var f = shorthandFamily(val); if (f !== null) r = firstFamily(f) === 'wingdings'; }
     else if (prop === 'mso-char-type') symbolType = /\\bsymbol\\b/i.test(val);
     else if (prop === 'mso-symbol-font-family') symbolFont = val;
@@ -180,18 +180,16 @@ export function buildWingdingsScript(): string {
   return `
 (function () {
 ${tableSource()}${CORE_SOURCE}
+  // The reader injects every pass again after load: a second run would read
+  // the symbols "·" and "•" it wrote as Wingdings bytes 0xB7 and 0x95.
+  if (document.__rnWingdingsDone) return;
+  document.__rnWingdingsDone = true;
   try { if (document.body) convertTree(document.body); } catch (e) { /* leave the letters */ }
 })();
 `;
 }
 
-export interface WingdingsCore {
-  wdText(s: string): string;
-  fontOf(style: string | null, face?: string | null): boolean | null;
-  convertTree(root: unknown): number;
-}
-
-/** The page source evaluated in Node, for the tests only (no eval in Hermes). */
-export function wingdingsCoreForTests(): WingdingsCore {
-  return new Function(`${tableSource()}${CORE_SOURCE}\nreturn { wdText: wdText, fontOf: fontOf, convertTree: convertTree };`)() as WingdingsCore;
+/** The pass's page source with its tables (the tests evaluate it in Node). */
+export function wingdingsPageSource(): string {
+  return `${tableSource()}${CORE_SOURCE}`;
 }

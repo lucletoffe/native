@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildWingdingsScript, CP1252_BYTES, mentionsWingdings, WINGDINGS, wingdingsCoreForTests } from '../wingdings';
+import { buildWingdingsScript, CP1252_BYTES, mentionsWingdings, WINGDINGS, wingdingsPageSource } from '../wingdings';
 
 // The pass runs in the WebView on the parsed DOM; here the same page source
 // runs against a small fake DOM (elements, attributes, text nodes).
@@ -27,7 +27,13 @@ function text(node: FEl | FText): string {
   return node instanceof FText ? node.nodeValue : node.childNodes.map(text).join('');
 }
 
-const core = wingdingsCoreForTests();
+interface Core {
+  wdText(s: string): string;
+  fontOf(style: string | null, face?: string | null): boolean | null;
+  convertTree(root: unknown): number;
+}
+// The page source evaluated in Node (the app never evaluates it: Hermes has no eval).
+const core = new Function(`${wingdingsPageSource()}\nreturn { wdText: wdText, fontOf: fontOf, convertTree: convertTree };`)() as Core;
 
 describe('wdText', () => {
   it('turns the AutoCorrect smileys into the symbols', () => {
@@ -64,6 +70,8 @@ describe('fontOf', () => {
     expect(core.fontOf('color:red')).toBe(null);
     expect(core.fontOf('font:7.0pt "Times New Roman"')).toBe(false);
     expect(core.fontOf('font:bold 12px/1.2 Wingdings')).toBe(true);
+    expect(core.fontOf('font:700 12px Wingdings')).toBe(true);
+    expect(core.fontOf('font-family:inherit')).toBe(null);
     expect(core.fontOf('font-family:Wingdings;font:7pt Arial')).toBe(false);
     expect(core.fontOf('mso-char-type:symbol;mso-symbol-font-family:Wingdings')).toBe(true);
     expect(core.fontOf('font-family:Calibri;mso-char-type:symbol;mso-symbol-font-family:Wingdings')).toBe(true);
@@ -142,6 +150,16 @@ describe('buildWingdingsScript', () => {
   it('is a self-contained page script that converts document.body', () => {
     const body = el('body', {}, span('font-family:Wingdings', 'J'));
     new Function('document', buildWingdingsScript())({ body });
-    expect(text(body)).toBe('☺');
+    expect(text(body)).toBe('\u263A');
+  });
+
+  it('runs once: the reader injects every pass again after load', () => {
+    // 0x9F gives "•", which is also the cp1252 form of byte 0x95 (❿).
+    const body = el('body', {}, span('font-family:Wingdings', 'J\u0178\u009E'));
+    const doc = { body };
+    const run = new Function('document', buildWingdingsScript());
+    run(doc);
+    run(doc);
+    expect(text(body)).toBe('\u263A\u2022\u00B7');
   });
 });
