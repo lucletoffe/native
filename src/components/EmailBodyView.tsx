@@ -18,6 +18,7 @@ import { senderVerificationOf } from '../lib/email-headers';
 import { plainTextReading } from '../lib/html-to-readable-text';
 import { buildMailTextSizeScript, mailTextFactor } from '../lib/mail-reading';
 import { buildPauseAnimatedImagesScript, withReducedMotion } from '../lib/mail-motion';
+import { buildWingdingsScript, mentionsWingdings } from '../lib/wingdings';
 import { useHasContacts } from '../lib/capabilities';
 import { useSettingsStore } from '../stores/settings-store';
 import { useNoThirdPartyTraffic } from '../stores/policy-store';
@@ -642,15 +643,19 @@ export default function EmailBodyView({
   // Play buttons exist, so those are converted too, as in the webmail. Only
   // with remote content allowed may a remote image be fetched again to look
   // at its pixels.
+  // Outlook's Wingdings letters ("J" for a smiley) become the symbols they
+  // stand for (lib/wingdings), first, so every later pass sees the symbols.
+  const wingdings = prepared.isHtml && mentionsWingdings(prepared.html);
   const injectedJs = React.useMemo(
     () =>
-      (prepared.isHtml ? buildMailTextSizeScript(textFactor) : '')
+      (wingdings ? buildWingdingsScript() : '')
+      + (prepared.isHtml ? buildMailTextSizeScript(textFactor) : '')
       + (prepared.isHtml ? buildQuoteCollapseScript(quoteLabels) : '')
       + (prepared.isHtml ? IMG_FIXUP_SCRIPT : '')
       + (prepared.isHtml && reduceMotion ? buildPauseAnimatedImagesScript(pauseLabels) : '')
       + (prepared.recolorDark ? buildEmailDarkModeScript({ remoteContentAllowed: !shouldBlock }) : '')
       + HEIGHT_REPORTER + SWIPE_DETECTOR + PINCH_ZOOM,
-    [prepared.isHtml, prepared.recolorDark, shouldBlock, quoteLabels, textFactor, reduceMotion, pauseLabels],
+    [wingdings, prepared.isHtml, prepared.recolorDark, shouldBlock, quoteLabels, textFactor, reduceMotion, pauseLabels],
   );
 
   // Performance harness: how much of opening a message is the WebView.
