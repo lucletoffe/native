@@ -236,7 +236,9 @@ describe('"All folders" search across the own and the team account (#1082)', () 
     const queries = server.current!.callsOf('Email/query');
     expect(queries.map(([, args]) => args.accountId)).toEqual(['c', 'team']);
     for (const [, args] of queries) expect(args.filter).toEqual({ text: 'zephyr' });
-    expect(server.current!.callsOf('Email/get').map(([, args]) => args.accountId)).toEqual(['c', 'team']);
+    const rowReads = server.current!.callsOf('Email/get')
+      .filter(([, args]) => (args['#ids'] as { name?: string } | undefined)?.name === 'Email/query');
+    expect(rowReads.map(([, args]) => args.accountId)).toEqual(['c', 'team']);
   });
 
   it('stamps every row with its account and scopes its conversation size', async () => {

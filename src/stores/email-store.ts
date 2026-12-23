@@ -43,6 +43,7 @@ import { isTransientNetworkError } from '../lib/network-error';
 import {
   mailboxesForSiblingOf, mailboxesOfAccount, findJunkMailbox, findArchiveMailbox, findTrashMailbox, ownMailboxes,
 } from '../lib/mailbox-tree';
+import { hiddenInConversation } from '../lib/thread-trash';
 import { sizeFilterBytes, textConditions } from '../lib/search-utils';
 import { filterHasSnippetTerms, withSearchSnippets, type SnippetBatch } from '../lib/search-snippet';
 import { collapseThreads, rowKeyOf } from '../lib/thread-utils';
@@ -748,6 +749,16 @@ function accountMailboxes(mailboxes: Mailbox[], accountId: string | undefined): 
     : ownMailboxes(mailboxes);
 }
 
+// What the conversation sizes of one account's rows leave out: the members
+// only in that account's Trash, unless Trash is the open folder (the
+// conversation opened from the row shows the same, lib/thread-trash).
+function membersHiddenIn(
+  state: Pick<EmailState, 'mailboxes' | 'currentMailboxId'>,
+  accountId: string | undefined,
+): ReadonlySet<string> {
+  return hiddenInConversation(accountMailboxes(state.mailboxes, accountId), state.currentMailboxId);
+}
+
 // Rows grouped by the account they live in, in first-seen order.
 function groupByAccount(state: EmailState, emails: Email[]): Array<{ accountId?: string; emails: Email[] }> {
   const groups = new Map<string, { accountId?: string; emails: Email[] }>();
@@ -894,6 +905,7 @@ async function fetchSpanningPage(
         position: loaded[accountId ?? primary] ?? 0,
         sort: await resolveSort(state, accountId),
         filter: ids.length > 0 ? andFilter(filter, { inMailboxOtherThan: ids }) : filter,
+        hideMembersOnlyIn: membersHiddenIn(state, accountId),
       };
     }));
     return queryEmailPagesAcrossAccounts(targets, { limit, filter, threads });
@@ -1392,6 +1404,7 @@ export const useEmailStore = create<EmailState>()(
         filter,
         accountId: scope.accountId,
         threads: !useSettingsStore.getState().disableThreading,
+        hideMembersOnlyIn: membersHiddenIn(state, scope.accountId),
       });
       if (get().activeAccountId !== activeAccountId || get().currentMailboxId !== currentMailboxId) return;
       const total = pagingTotal(serverTotal, position + ids.length, ids.length, limit);
@@ -3095,13 +3108,14 @@ function withThreadCounts(counts: Record<string, number>, threads: Thread[]): Re
 // count stands in until they land (and if the request fails).
 async function fillThreadCounts(emails: Email[], accountId: string | undefined): Promise<void> {
   if (useSettingsStore.getState().disableThreading) return;
-  const { threadCounts, currentMailboxId, activeAccountId } = useEmailStore.getState();
+  const state = useEmailStore.getState();
+  const { threadCounts, currentMailboxId, activeAccountId } = state;
   const missing = Array.from(new Set(
     emails.map((e) => e.threadId).filter((id) => id && threadCounts[id] === undefined),
   ));
   if (missing.length === 0) return;
   try {
-    const threads = await getThreads(missing, accountId);
+    const threads = await getThreads(missing, accountId, membersHiddenIn(state, accountId));
     const now = useEmailStore.getState();
     if (now.currentMailboxId !== currentMailboxId || now.activeAccountId !== activeAccountId) return;
     useEmailStore.setState({ threadCounts: withThreadCounts(now.threadCounts, threads) });
@@ -3173,6 +3187,7 @@ async function refreshEmailsImpl(): Promise<void> {
           sort,
           accountId: ref.accountId,
           threads: !useSettingsStore.getState().disableThreading,
+          hideMembersOnlyIn: membersHiddenIn(state, ref.accountId),
         });
         const queryChanges = delta.queryChanges;
         if (queryChanges) {
@@ -3308,16 +3323,21 @@ async function refreshEmailsImpl(): Promise<void> {
         return;
       }
       const threads = !useSettingsStore.getState().disableThreading;
+      const hideMembersOnlyIn = membersHiddenIn(state, scope.accountId);
       let queryRes: Awaited<ReturnType<typeof queryEmailPage>>;
       try {
-        queryRes = await queryEmailPage(scope.mailboxId, { limit, sort, filter, accountId: scope.accountId, threads });
+        queryRes = await queryEmailPage(scope.mailboxId, {
+          limit, sort, filter, accountId: scope.accountId, threads, hideMembersOnlyIn,
+        });
       } catch (err) {
         // The server refused a hasKeyword comparator (unsupportedSort): drop
         // the keyword levels for this account and re-run with the rest.
         if (!isUnsupportedSort(err)) throw err;
         markKeywordSortUnsupported(scope.accountId ?? jmapClient.accountId);
         sort = await resolveSort(state, scope.accountId);
-        queryRes = await queryEmailPage(scope.mailboxId, { limit, sort, filter, accountId: scope.accountId, threads });
+        queryRes = await queryEmailPage(scope.mailboxId, {
+          limit, sort, filter, accountId: scope.accountId, threads, hideMembersOnlyIn,
+        });
       }
 
       if (viewChanged()) return;
