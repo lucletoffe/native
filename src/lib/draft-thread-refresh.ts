@@ -8,6 +8,8 @@
 // opened.
 
 import { peekDetail, peekRow, refreshThread } from './email-detail-cache';
+import { mailboxesOfAccount } from './mailbox-tree';
+import { hiddenInConversation, visibleMemberIds } from './thread-trash';
 import { useEmailStore } from '../stores/email-store';
 
 export interface DraftThread {
@@ -38,15 +40,24 @@ export function draftThreadOf(ctx: {
   return null;
 }
 
-/** Read the conversation again and update the list's count for it. */
+/**
+ * Read the conversation again and update the list's count for it: the
+ * members its conversation shows (none only in Trash, unless Trash is open).
+ */
 export async function refreshDraftThread(target: DraftThread): Promise<void> {
   const view = await refreshThread(target.threadId, target.accountId);
   if (!view) return;
-  const counts = useEmailStore.getState().threadCounts;
+  const { threadCounts: counts, mailboxes, currentMailboxId } = useEmailStore.getState();
+  const hidden = hiddenInConversation(mailboxesOfAccount(mailboxes, target.accountId), currentMailboxId);
+  const size = visibleMemberIds(
+    view.ids,
+    (id) => (peekDetail(id, target.accountId) ?? view.headers.get(id))?.mailboxIds,
+    hidden,
+  ).length;
   const keys = [target.threadId, target.accountId ? `${target.accountId}:${target.threadId}` : null]
-    .filter((k): k is string => !!k && counts[k] !== undefined && counts[k] !== view.ids.length);
+    .filter((k): k is string => !!k && counts[k] !== undefined && counts[k] !== size);
   if (keys.length === 0) return;
   const next = { ...counts };
-  for (const k of keys) next[k] = view.ids.length;
+  for (const k of keys) next[k] = size;
   useEmailStore.setState({ threadCounts: next });
 }

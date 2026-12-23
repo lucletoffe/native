@@ -13,7 +13,7 @@ vi.mock('../../api/email', () => ({
   getThreadsHeaders: vi.fn(),
 }));
 
-import type { Email } from '../../api/types';
+import type { Email, Mailbox } from '../../api/types';
 import { getThreadsHeaders } from '../../api/email';
 import { clearEmailDetailCache, loadThread, peekThread, rememberRows } from '../email-detail-cache';
 import { draftThreadOf, refreshDraftThread } from '../draft-thread-refresh';
@@ -21,8 +21,8 @@ import { useEmailStore } from '../../stores/email-store';
 
 const threadGet = getThreadsHeaders as ReturnType<typeof vi.fn>;
 
-function threadResponse(threadId: string, ids: string[], state = 's1') {
-  const list = ids.map((id) => ({ id, threadId, keywords: {}, mailboxIds: { inbox: true } }));
+function threadResponse(threadId: string, ids: string[], state = 's1', folderOf: Record<string, string> = {}) {
+  const list = ids.map((id) => ({ id, threadId, keywords: {}, mailboxIds: { [folderOf[id] ?? 'inbox']: true } }));
   return { threads: { [threadId]: { emailIds: ids, list } }, notFound: [], state };
 }
 
@@ -54,6 +54,26 @@ describe('a saved reply draft in its conversation', () => {
     expect(threadGet).toHaveBeenCalledTimes(2);
     expect(peekThread('t1')?.ids).toEqual(['m1', 'draft1']);
     expect(useEmailStore.getState().threadCounts.t1).toBe(2);
+  });
+
+  it("counts what the conversation shows: not the replaced versions in Trash, unless Trash is open", async () => {
+    useEmailStore.setState({
+      mailboxes: [
+        { id: 'inbox', role: 'inbox', name: 'Inbox' },
+        { id: 'trash', role: 'trash', name: 'Trash' },
+      ] as Mailbox[],
+      currentMailboxId: 'inbox',
+      threadCounts: { t1: 1 },
+    });
+    const withTrashed = () => threadResponse('t1', ['m1', 'old-draft', 'draft1'], 's1', { 'old-draft': 'trash' });
+    threadGet.mockResolvedValueOnce(withTrashed());
+    await refreshDraftThread({ threadId: 't1' });
+    expect(useEmailStore.getState().threadCounts.t1).toBe(2);
+
+    useEmailStore.setState({ currentMailboxId: 'trash' });
+    threadGet.mockResolvedValueOnce(withTrashed());
+    await refreshDraftThread({ threadId: 't1' });
+    expect(useEmailStore.getState().threadCounts.t1).toBe(3);
   });
 
   it('is asked for by the composer after each save', () => {

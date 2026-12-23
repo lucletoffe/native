@@ -23,6 +23,7 @@ import { isTransientNetworkError } from '../lib/network-error';
 import { LIST_AUTH_RESULTS_PROPERTY } from '../lib/email-headers';
 import { messagePriorityHeaders, type MessagePriority } from '../lib/message-priority';
 import { submissionEnvelopeParameters } from '../lib/submission-options';
+import { visibleMemberIds } from '../lib/thread-trash';
 
 const EMAIL_SUMMARY_PROPERTIES = [
   'id', 'threadId', 'mailboxIds', 'keywords', 'size',
@@ -492,15 +493,48 @@ export async function queryEmails(
 }
 
 /**
+ * Chained after a Thread/get read for conversation sizes (`threadCallId`):
+ * the folders of every member, so the sizes leave out those filed only in
+ * the account's Trash, as the conversation does (lib/thread-trash).
+ */
+function memberFoldersCall(accountId: unknown, threadCallId: string, callId: string): JMAPMethodCall {
+  return ['Email/get', {
+    accountId,
+    '#ids': { resultOf: threadCallId, name: 'Thread/get', path: '/list/*/emailIds' },
+    properties: ['mailboxIds'],
+  }, callId];
+}
+
+/**
+ * `threads` without the members filed only in `hidden`, by the folders
+ * {@link memberFoldersCall} read (`members`). Without them (the read failed,
+ * e.g. more members than one /get takes) the sizes stay whole.
+ */
+function withoutHiddenMembers(
+  threads: Thread[],
+  members: Record<string, any> | null,
+  hidden: ReadonlySet<string> | undefined,
+): Thread[] {
+  const list = members?.list as Array<Pick<Email, 'id' | 'mailboxIds'>> | undefined;
+  if (!list || !hidden || hidden.size === 0) return threads;
+  const folders = new Map(list.map((e) => [e.id, e.mailboxIds]));
+  return threads.map((th) => {
+    const emailIds = visibleMemberIds(th.emailIds, (id) => folders.get(id), hidden);
+    return emailIds === th.emailIds ? th : { ...th, emailIds };
+  });
+}
+
+/**
  * One page of a message list in a single request: Email/query, Email/get of
  * the ids it returns and, with `threads`, Thread/get of those messages'
  * threads (for the conversation-size badges), chained with result references
  * instead of three round trips. `state` is the Email state the rows were
- * read at.
+ * read at. `hideMembersOnlyIn` (the account's Trash, from another folder)
+ * takes the members filed only there out of the sizes.
  */
 export async function queryEmailPage(
   mailboxId: string | undefined,
-  options?: EmailQueryOptions & { threads?: boolean },
+  options?: EmailQueryOptions & { threads?: boolean; hideMembersOnlyIn?: ReadonlySet<string> },
 ): Promise<{
   ids: string[];
   total: number;
@@ -529,6 +563,7 @@ export async function queryEmailPage(
       accountId,
       '#ids': { resultOf: '1', name: 'Email/get', path: '/list/*/threadId' },
     }, '2']);
+    if (options.hideMembersOnlyIn?.size) calls.push(memberFoldersCall(accountId, '2', '3'));
   }
   const res = await jmapClient.request(calls);
   const query = requireMethodResult(res, '0', 'Email/query');
@@ -540,6 +575,9 @@ export async function queryEmailPage(
     try {
       threads = (requireMethodResult(res, '2', 'Thread/get').list as Thread[]) ?? [];
     } catch { /* the list falls back to the in-page count */ }
+    threads = withoutHiddenMembers(
+      threads, methodBody(res.methodResponses ?? [], '3', 'Email/get'), options.hideMembersOnlyIn,
+    );
   }
   // Email/get may answer in any order; keep the query's.
   const byId = new Map(((got.list as Email[]) ?? []).map((e) => [e.id, e]));
@@ -564,6 +602,8 @@ export interface AccountPageTarget {
    * (the default search leaves each account's own Trash and Junk out).
    */
   filter?: Record<string, unknown>;
+  /** This account's folders whose only members its conversation sizes leave out (its Trash). */
+  hideMembersOnlyIn?: ReadonlySet<string>;
 }
 
 export type AccountPage =
@@ -582,7 +622,8 @@ export async function queryEmailPagesAcrossAccounts(
   targets: AccountPageTarget[],
   options: { limit: number; filter?: Record<string, unknown>; threads?: boolean },
 ): Promise<AccountPage[]> {
-  const callsPerTarget = options.threads ? 3 : 2;
+  const memberFolders = !!options.threads && targets.some((t) => !!t.hideMembersOnlyIn?.size);
+  const callsPerTarget = 2 + (options.threads ? 1 : 0) + (memberFolders ? 1 : 0);
   const perRequest = Math.max(1, Math.floor(jmapClient.getMaxCallsInRequest() / callsPerTarget));
   const limit = Math.min(options.limit, maxInGet());
   const out: AccountPage[] = new Array(targets.length);
@@ -608,6 +649,7 @@ export async function queryEmailPagesAcrossAccounts(
           accountId: args.accountId,
           '#ids': { resultOf: `${index}:g`, name: 'Email/get', path: '/list/*/threadId' },
         }, `${index}:t`]);
+        if (target.hideMembersOnlyIn?.size) calls.push(memberFoldersCall(args.accountId, `${index}:t`, `${index}:m`));
       }
     }
     let res: Awaited<ReturnType<typeof jmapClient.request>>;
@@ -627,6 +669,9 @@ export async function queryEmailPagesAcrossAccounts(
           try {
             threads = (requireMethodResult(res, `${index}:t`, 'Thread/get').list as Thread[]) ?? [];
           } catch { /* thread sizes only decorate the rows */ }
+          threads = withoutHiddenMembers(
+            threads, methodBody(res.methodResponses ?? [], `${index}:m`, 'Email/get'), target.hideMembersOnlyIn,
+          );
         }
         const byId = new Map(((got.list as Email[]) ?? []).map((e) => [e.id, e]));
         out[index] = {
@@ -738,6 +783,8 @@ export async function getEmailListDelta(
     /** Owning JMAP account when the mailbox belongs to a shared account. */
     accountId?: string;
     threads?: boolean;
+    /** Folders whose only members the threads' sizes leave out (see queryEmailPage). */
+    hideMembersOnlyIn?: ReadonlySet<string>;
   },
 ): Promise<EmailListDelta> {
   const accountId = options?.accountId ?? jmapClient.accountId;
@@ -761,6 +808,7 @@ export async function getEmailListDelta(
       accountId,
       '#ids': { resultOf: 'get', name: 'Email/get', path: '/list/*/threadId' },
     }, 'th']);
+    if (options.hideMembersOnlyIn?.size) calls.push(memberFoldersCall(accountId, 'th', 'thm'));
   }
   const res = await jmapClient.request(calls);
   const responses = res.methodResponses ?? [];
@@ -794,7 +842,9 @@ export async function getEmailListDelta(
       : null,
     added: (got?.list as Email[] | undefined) ?? [],
     addedFetched: !!got,
-    threads: (th?.list as Thread[] | undefined) ?? [],
+    threads: withoutHiddenMembers(
+      (th?.list as Thread[] | undefined) ?? [], methodBody(responses, 'thm', 'Email/get'), options?.hideMembersOnlyIn,
+    ),
   };
 }
 
@@ -1147,14 +1197,25 @@ export async function getDraftThreadIds(
   return new Set(list.map((e) => e.threadId).filter((id): id is string => !!id));
 }
 
-/** Thread/get for many ids at once (chunked). Missing threads are skipped. */
-export async function getThreads(threadIds: string[], accountIdOverride?: string): Promise<Thread[]> {
+/**
+ * Thread/get for many ids at once (chunked). Missing threads are skipped.
+ * `hideMembersOnlyIn` takes the members filed only there out (see
+ * queryEmailPage).
+ */
+export async function getThreads(
+  threadIds: string[],
+  accountIdOverride?: string,
+  hideMembersOnlyIn?: ReadonlySet<string>,
+): Promise<Thread[]> {
   if (threadIds.length === 0) return [];
   const accountId = accountIdOverride ?? jmapClient.accountId;
   const out: Thread[] = [];
   for (const slice of batched(Array.from(new Set(threadIds)), maxInGet())) {
-    const res = await jmapClient.request([['Thread/get', { accountId, ids: slice }, '0']]);
-    out.push(...((requireMethodResult(res, '0', 'Thread/get').list as Thread[]) ?? []));
+    const calls: JMAPMethodCall[] = [['Thread/get', { accountId, ids: slice }, '0']];
+    if (hideMembersOnlyIn?.size) calls.push(memberFoldersCall(accountId, '0', '1'));
+    const res = await jmapClient.request(calls);
+    const threads = (requireMethodResult(res, '0', 'Thread/get').list as Thread[]) ?? [];
+    out.push(...withoutHiddenMembers(threads, methodBody(res.methodResponses ?? [], '1', 'Email/get'), hideMembersOnlyIn));
   }
   return out;
 }

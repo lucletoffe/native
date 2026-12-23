@@ -1508,7 +1508,8 @@ describe('email-store', () => {
       await useEmailStore.getState().refreshEmails();
 
       await vi.waitFor(() => expect(useEmailStore.getState().threadCounts).toEqual({ t1: 3, t2: 2 }));
-      expect(mockGetThreads).toHaveBeenCalledWith(['t2'], undefined);
+      // No Trash among this test's folders: nothing left out of the sizes.
+      expect(mockGetThreads).toHaveBeenCalledWith(['t2'], undefined, new Set());
       expect(mockQueryEmailPage).not.toHaveBeenCalled();
     });
 

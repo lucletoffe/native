@@ -66,6 +66,7 @@ import { cleanPreview } from '../lib/preview-text';
 import { SearchSnippetText } from '../components/email/SearchSnippetText';
 import {
   findTrashMailbox, findArchiveMailbox, findJunkMailbox, mailboxesForSiblingOf, ownMailboxes, mailboxesOfAccount,
+  trashFolderIds,
 } from '../lib/mailbox-tree';
 import { localizeMailboxName } from '../lib/mailbox-label';
 import {
@@ -684,8 +685,7 @@ export default function EmailListScreen({
       const account = accountIdOfRow(e);
       let ids = trashIds.get(account);
       if (!ids) {
-        const trash = findTrashMailbox(mailboxesOfAccount(mailboxes, account));
-        ids = new Set(trash ? [trash.originalId ?? trash.id] : []);
+        ids = trashFolderIds(mailboxesOfAccount(mailboxes, account));
         trashIds.set(account, ids);
       }
       return ids;

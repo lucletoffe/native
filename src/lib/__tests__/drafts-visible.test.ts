@@ -26,9 +26,9 @@ function message(id: string, threadId: string, receivedAt: string, extra: Partia
 }
 
 const ownFolders = [
-  { id: 'inbox', role: 'inbox' },
-  { id: 'drafts', role: 'drafts' },
-  { id: 'sent', role: 'sent' },
+  { id: 'inbox', role: 'inbox', name: 'Inbox' },
+  { id: 'drafts', role: 'drafts', name: 'Drafts' },
+  { id: 'sent', role: 'sent', name: 'Sent' },
 ];
 
 beforeEach(() => {
@@ -45,7 +45,7 @@ describe('isDraftMessage', () => {
   });
 
   it('matches a shared account Drafts folder on its raw id', () => {
-    const shared = [{ id: 'shared-acc2-d', originalId: 'd', role: 'drafts' }];
+    const shared = [{ id: 'shared-acc2-d', originalId: 'd', role: 'drafts', name: 'Drafts' }];
     expect(isDraftMessage({ keywords: {}, mailboxIds: { d: true } }, shared)).toBe(true);
     expect(isDraftMessage({ keywords: {}, mailboxIds: { 'shared-acc2-d': true } }, shared)).toBe(false);
   });

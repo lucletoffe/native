@@ -41,6 +41,7 @@ import { bottomQuickActionsFor } from '../lib/swipe-actions';
 import { destroyEmails, getFullEmail, patchKeywordsForEmails } from '../api/email';
 import { refreshDraftThread } from '../lib/draft-thread-refresh';
 import { draftContextFromEmail, isDraftMessage } from '../lib/draft-context';
+import { hiddenInConversation, visibleMemberIds } from '../lib/thread-trash';
 import {
   loadDetail, loadDetails, loadThread, patchDetail, peekDetail, peekRow, peekThread, subscribeEmailCache,
   EmailNotFoundError, type FlagsHint,
@@ -278,11 +279,6 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
       bumpCache();
     });
   }, [ownerAccountId, failedThreads, bumpCache]);
-  const threadIdsOf = React.useCallback((threadId: string): string[] | null => {
-    const view = peekThread(threadId, ownerAccountId);
-    if (view) return view.ids;
-    return failedThreads.has(threadId) ? [] : null;
-  }, [ownerAccountId, failedThreads]);
   // The conversation's size as the store's list knows it, for pages that are
   // that list's rows (its counts are keyed by the row's account and thread).
   const [storeRows] = React.useState(() => new Set(useEmailStore.getState().emails));
@@ -297,6 +293,26 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
       peekDetail(id, ownerAccountId) ?? peekThread(threadId, ownerAccountId)?.headers.get(id),
     [ownerAccountId],
   );
+  // Outside Trash, a conversation leaves out what is only in Trash (thrown
+  // away: replaced drafts kept `$draft` there and read as live ones), except
+  // the opened message. The same list is handed back while it does not
+  // change, so the pane's effects keyed on it do not run again.
+  const conversationHides = React.useMemo(
+    () => hiddenInConversation(mailboxesOfAccount(mailboxes, ownerAccountId), currentMailboxId),
+    [mailboxes, ownerAccountId, currentMailboxId],
+  );
+  const shownMembers = React.useRef(new Map<string, string[]>()).current;
+  const threadIdsOf = React.useCallback((threadId: string, openedId: string): string[] | null => {
+    const view = peekThread(threadId, ownerAccountId);
+    if (!view) return failedThreads.has(threadId) ? [] : null;
+    const ids = visibleMemberIds(view.ids, (mid) => memberOf(threadId, mid)?.mailboxIds, conversationHides, openedId);
+    if (ids === view.ids) return ids;
+    const key = `${threadId}/${openedId}`;
+    const held = shownMembers.get(key);
+    if (held && held.length === ids.length && held.every((mid, i) => mid === ids[i])) return held;
+    shownMembers.set(key, ids);
+    return ids;
+  }, [ownerAccountId, failedThreads, memberOf, conversationHides, shownMembers]);
 
   // The pages beside the one on screen wait for it: their fetches and
   // WebViews would otherwise compete with it for the network, the JS thread
@@ -933,7 +949,7 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
                   row={item}
                   threadIds={
                     !disableThreading
-                      ? threadIdsOf(detailOf(item.id)?.threadId ?? item.threadId)
+                      ? threadIdsOf(detailOf(item.id)?.threadId ?? item.threadId, item.id)
                       : null
                   }
                   memberOf={memberOf}

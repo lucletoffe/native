@@ -1,7 +1,7 @@
 // A small in-memory JMAP server for store tests that assert the wire: it
 // answers Email/query (text / inMailbox / hasKeyword / notKeyword / minSize /
 // maxSize filters, newest first, position + limit), Email/get, Thread/get
-// (including result references) and SearchSnippet/get (every word of the
+// (including result references, and Email/get of a Thread/get's members) and SearchSnippet/get (every word of the
 // filter's text/subject/body terms wrapped in <mark>), and applies Email/set
 // updates and destroys. Every
 // request is recorded so a test can check which method calls went out, and
@@ -10,7 +10,7 @@
 // asked for 0.16, against the subject and the preview (standing in for the
 // body).
 
-import type { Email, JMAPMethodCall } from '../../api/types';
+import type { Email, JMAPMethodCall, Thread } from '../../api/types';
 import { textFilterMatches, type StalwartTextVersion } from '../../lib/__tests__/stalwart-text-model';
 
 export type FakeEmail = Pick<Email, 'id' | 'threadId' | 'mailboxIds' | 'keywords' | 'receivedAt' | 'subject'>
@@ -103,6 +103,7 @@ export function createFakeJmap(
           if (!source || source[0] === 'error') ids = undefined;
           else if (ref.path === '/ids') ids = source[1].ids;
           else if (ref.path === '/list/*/threadId') ids = (source[1].list as Email[]).map((e) => e.threadId);
+          else if (ref.path === '/list/*/emailIds') ids = (source[1].list as Thread[]).flatMap((th) => th.emailIds);
           else throw new Error(`fake server: unsupported path ${ref.path}`);
         }
         if (ref && !ids) {
