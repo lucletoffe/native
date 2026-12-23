@@ -84,7 +84,7 @@ import { singleLine } from '../lib/single-line';
 import { buildForwardAsAttachmentPayload } from '../lib/forward-as-attachment';
 import { replyActionToHandBack, useReplyAction } from '../lib/reply-action';
 import { PAGER_SETTLE_MS, pageAfterScroll, pagerWindow, viewerInstance, viewerPages, type ViewerInstance } from '../lib/viewer-pages';
-import { accountScopedId, quickReplyTarget } from '../lib/thread-utils';
+import { accountScopedId, quickReplyTarget, withoutTrashed } from '../lib/thread-utils';
 import { scheduledEmailIdsInThread } from '../api/thread-scheduled';
 import { useProtectedSubject } from '../components/email/use-secure-message';
 import type { Email, EmailAddress, Identity } from '../api/types';
@@ -351,11 +351,6 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
       bumpCache();
     })
   ), [ownerAccountId, failedThreads, bumpCache]);
-  const threadIdsOf = React.useCallback((threadId: string): string[] | null => {
-    const view = peekThread(threadId, ownerAccountId);
-    if (view) return view.ids;
-    return failedThreads.has(threadId) ? [] : null;
-  }, [ownerAccountId, failedThreads]);
   // The conversation's size as the store's list knows it, for pages that are
   // that list's rows (its counts are keyed by the row's account and thread).
   const [storeRows] = React.useState(() => new Set(useEmailStore.getState().emails));
@@ -370,6 +365,26 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
       peekDetail(id, ownerAccountId) ?? peekThread(threadId, ownerAccountId)?.headers.get(id),
     [ownerAccountId],
   );
+  // The members a conversation opened on `openId` shows: those only in the
+  // account's Trash are left out (webmail #2124), unless the open message is
+  // there too. The same array is handed back while the members don't change,
+  // so the pane's effects keyed on it don't run again.
+  const trashIds = React.useMemo(() => {
+    const trash = findTrashMailbox(mailboxesOfAccount(mailboxes, ownerAccountId));
+    return new Set<string>(trash ? [trash.originalId ?? trash.id] : []);
+  }, [mailboxes, ownerAccountId]);
+  const shownMembers = React.useRef(new Map<string, string[]>()).current;
+  const threadIdsOf = React.useCallback((threadId: string, openId: string): string[] | null => {
+    const view = peekThread(threadId, ownerAccountId);
+    if (!view) return failedThreads.has(threadId) ? [] : null;
+    const ids = withoutTrashed(view.ids, openId, (id) => memberOf(threadId, id)?.mailboxIds, trashIds);
+    if (ids === view.ids) return ids;
+    const key = `${threadId}/${openId}`;
+    const held = shownMembers.get(key);
+    if (held && held.length === ids.length && held.every((id, i) => id === ids[i])) return held;
+    shownMembers.set(key, ids);
+    return ids;
+  }, [ownerAccountId, failedThreads, memberOf, trashIds, shownMembers]);
 
   // The pages beside the one on screen wait for it: their fetches and
   // WebViews would otherwise compete with it for the network, the JS thread
@@ -692,8 +707,8 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
   // Report spam in the reader toolbar of an open conversation moves the whole
   // conversation (#2178); drafts and Sent copies stay out outside Drafts/Sent.
   const activeThreadIds = React.useMemo(
-    () => (!disableThreading && activeThreadId ? (threadIdsOf(activeThreadId) ?? []) : []),
-    [disableThreading, activeThreadId, threadIdsOf, cacheVersion],
+    () => (!disableThreading && activeThreadId ? (threadIdsOf(activeThreadId, activeEmailId) ?? []) : []),
+    [disableThreading, activeThreadId, activeEmailId, threadIdsOf, cacheVersion],
   );
   const hasConversation = activeThreadIds.length > 1;
   const conversationWhere = React.useCallback(() => {
@@ -1300,7 +1315,7 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
                   row={item}
                   threadIds={
                     !disableThreading
-                      ? threadIdsOf(detailOf(item.id)?.threadId ?? item.threadId)
+                      ? threadIdsOf(detailOf(item.id)?.threadId ?? item.threadId, item.id)
                       : null
                   }
                   memberOf={memberOf}

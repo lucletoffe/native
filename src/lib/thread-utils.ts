@@ -205,3 +205,27 @@ export function quickReplyTarget<T extends Pick<Email, 'id' | 'keywords'>>(
   }
   return null;
 }
+
+/**
+ * A conversation's members without those deleted to Trash, so a message
+ * thrown away stays out of its conversation (webmail `withoutTrashed`,
+ * #2124). Read from Trash (`openId` is only there) the conversation shows
+ * them all, and the open message always stays. `foldersOf` gives a member's
+ * `mailboxIds`; a member whose folders aren't known stays. Returns `ids`
+ * itself when nothing is left out.
+ */
+export function withoutTrashed(
+  ids: string[],
+  openId: string,
+  foldersOf: (id: string) => Record<string, boolean> | null | undefined,
+  trashIds: ReadonlySet<string>,
+): string[] {
+  const trashed = (id: string) => {
+    const folders = foldersOf(id) ?? {};
+    const filed = Object.keys(folders).filter((mid) => folders[mid]);
+    return filed.length > 0 && filed.every((mid) => trashIds.has(mid));
+  };
+  if (trashIds.size === 0 || trashed(openId)) return ids;
+  const shown = ids.filter((id) => id === openId || !trashed(id));
+  return shown.length === ids.length ? ids : shown;
+}
