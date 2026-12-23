@@ -261,7 +261,7 @@ export function flattenVisible(
   return out;
 }
 
-export function findTrashMailbox(mailboxes: Mailbox[]): Mailbox | undefined {
+export function findTrashMailbox<T extends Pick<Mailbox, 'role' | 'name'>>(mailboxes: ReadonlyArray<T>): T | undefined {
   const roleMatch = mailboxes.find((m) => m.role === 'trash');
   if (roleMatch) return roleMatch;
 
@@ -270,6 +270,18 @@ export function findTrashMailbox(mailboxes: Mailbox[]): Mailbox | undefined {
     const lower = m.name.toLowerCase();
     return names.includes(lower) || names.some((n) => lower.includes(n));
   });
+}
+
+/**
+ * The Trash of one account's `mailboxes`, by the raw id the server's
+ * `mailboxIds` name it with (shared folders carry a prefixed sidebar id).
+ * Empty when the account has none or its folders are not loaded.
+ */
+export function trashFolderIds(
+  mailboxes: ReadonlyArray<Pick<Mailbox, 'id' | 'originalId' | 'role' | 'name'>>,
+): ReadonlySet<string> {
+  const trash = findTrashMailbox(mailboxes);
+  return new Set(trash ? [trash.originalId ?? trash.id] : []);
 }
 
 /**
